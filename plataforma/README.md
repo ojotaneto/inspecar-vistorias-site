@@ -1,0 +1,58 @@
+# INSPECAR • plataforma para VPS
+
+O site antigo continua na raiz do repositório. Esta aplicação roda em Node.js 24 e SQLite. O diretório público contém arquivos que o servidor prepara dinamicamente. Não publique a pasta como um site estático.
+
+## Testar no Windows
+
+Extraia a pasta inteira, instale Node.js 24 LTS e abra INICIAR.cmd. Veja também LEIA-ME.txt. Use apenas dados fictícios no modo de teste. O modo de catálogo da VPS compartilha a base de produção, mas não gera cobranças. O modo de teste usa outra base.
+
+## Instalação na Hostinger
+
+Use o terminal da VPS escolhida. Os scripts são para Debian ou Ubuntu com systemd, Nginx instalado no host, Node.js 24 ou superior acessível ao usuário de serviço, ss, curl, openssl e certbot. Não substitua o proxy ou runtime dos outros sistemas. Se houver Docker com outro proxy, adapte a integração antes de rodar nginx.sh. Não rode o instalador a partir de código não revisado.
+
+Na pasta plataforma, execute primeiro
+
+```bash
+sudo bash deploy/verificar.sh
+node test.mjs
+node deploy/test-origin.mjs
+```
+
+Confirme o IP público e a VPS no hPanel. Verifique se a porta local 3491 está livre e se o domínio ainda não tem virtual host nesta máquina. Faça um snapshot antes da primeira instalação. O instalador cria o usuário dedicado inspecar-web, versões em /opt/inspecar-web/releases, banco e uploads em /var/lib/inspecar-web e o arquivo /etc/inspecar-web/site.env com acesso restrito.
+
+```bash
+sudo bash deploy/instalar.sh
+curl -fsS -H 'Host: vistoriasinspecar.com.br' http://127.0.0.1:3491/healthz
+sudo systemctl status inspecar-web --no-pager
+```
+
+Não abra a porta 3491 na internet. Guarde a senha inicial de admin@inspecar.local em um gerenciador. Ela é gerada na instalação e fica no arquivo de ambiente do servidor. Nunca compartilhe esse arquivo. Alterar a variável depois da criação da base não redefine a conta.
+
+## Domínio e HTTPS
+
+1. Salve os registros DNS atuais de raiz e www, inclusive valores e TTL. Verifique quem hospeda o DNS. Não exclua a zona, os registros de e-mail ou o projeto Netlify. Se o DNS estiver na Netlify, mantenha a zona ativa até migrar todos os registros necessários.
+2. Prefira emitir o certificado antes da mudança com DNS-01. Se o provedor já gerencia certificados, use o procedimento dele. Para validação manual com Certbot, a renovação também exige ação manual ou uma integração DNS. Configure a renovação e a recarga do Nginx.
+3. Com certificado válido para os dois nomes, valide primeiro com o IP da VPS. Revise se Nginx inclui /etc/nginx/conf.d/*.conf e confira portas 80 e 443. O script cria um virtual host exclusivo. Não muda outros sites.
+
+```bash
+sudo certbot certonly --manual --preferred-challenges dns -d vistoriasinspecar.com.br -d www.vistoriasinspecar.com.br
+sudo bash deploy/nginx.sh https
+read -rp 'IPv4 da VPS: ' IPV4
+curl -fsS --resolve "vistoriasinspecar.com.br:443:$IPV4" https://vistoriasinspecar.com.br/healthz
+curl -fsS --resolve "vistoriasinspecar.com.br:443:$IPV4" https://vistoriasinspecar.com.br/ >/dev/null
+```
+
+Se preferir HTTP-01, prepare com sudo bash deploy/nginx.sh http, aponte DNS para a VPS, aguarde a resolução dos dois nomes e emita com sudo certbot certonly --webroot -w /var/www/inspecar-acme -d vistoriasinspecar.com.br -d www.vistoriasinspecar.com.br. Em seguida rode sudo bash deploy/nginx.sh https. Haverá uma janela sem HTTPS válido nessa opção.
+
+4. Configure o A do domínio raiz para o IPv4 da VPS e www como CNAME para vistoriasinspecar.com.br. Remova somente apontamentos web conflitantes da Netlify. O modelo atende IPv4. Não mantenha AAAA antigo apontando para outro host. Preserve MX, TXT, SPF, DKIM, DMARC e demais subdomínios.
+5. Confirme HTTPS nos dois nomes, redirecionamento de www, login, preço, painel, envio de arquivo e acesso por outra rede. Só então desconecte o domínio da Netlify e pause o deploy antigo. A remoção do projeto antigo não é necessária.
+
+## Operação e retorno
+
+Em produção, use MODE=catalog até homologar a Woovi e a INSPEC. O catálogo direciona a consulta ao WhatsApp. Cadastros e uploads de administradores são persistentes. Ativar MODE=live com as duas chaves reais em /etc/inspecar-web/site.env e reiniciar inspecar-web habilita transações reais. Teste antes de vender. Mantenha plano de backup, proteção dos dados, suporte e monitoramento. Leia LEIA-ME.txt para as limitações das integrações.
+
+Faça backups consistentes da pasta /var/lib/inspecar-web com o serviço parado antes de atualizações. Para retornar à versão anterior sem mudanças de esquema, confira o link /opt/inspecar-web/previous, aponte current para a versão anterior e reinicie o serviço. Em caso de problema no corte, restaure o DNS salvo e o domínio da Netlify antes de desligar a VPS. Não apague o banco.
+
+## Atualizar o GitHub pelo Windows
+
+Para enviar alterações futuras, use node enviar-github.mjs dentro da pasta plataforma, com Git instalado e acesso autenticado ao GitHub. A rotina clona a branch de migração, usa somente a lista de arquivos permitidos, executa os testes, publica em uma branch nova e informa o endereço de comparação. Não faz merge nem altera DNS. Depois de integrar a migração, use node enviar-github.mjs main.

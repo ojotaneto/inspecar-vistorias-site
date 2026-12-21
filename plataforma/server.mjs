@@ -1,0 +1,299 @@
+import http from 'node:http'
+import {spawn} from 'node:child_process'
+import {DatabaseSync} from 'node:sqlite'
+import {randomUUID as uid,randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto'
+import {mkdirSync,readFileSync,existsSync,createReadStream,statSync,unlinkSync,renameSync} from 'node:fs'
+import {open,unlink} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
+import {upstreamQuery} from './inspec.mjs'
+process.chdir(fileURLToPath(new URL('.',import.meta.url)))
+if(existsSync('.env')) process.loadEnvFile('.env')
+const env=process.env,live=env.MODE==='live',port=Number(env.PORT||3030),base=env.PUBLIC_ORIGIN||('http://127.0.0.1:'+port)
+const catalog=env.MODE==='catalog',secure=Boolean(env.PUBLIC_ORIGIN)
+if(secure&&(!/^https:\/\/[a-z0-9.-]+$/.test(base)||!['live','catalog'].includes(env.MODE)||!env.ADMIN_PASSWORD||!env.DATA_DIR)) throw Error('Configuração HTTPS incompleta. Use catalog ou live e defina ADMIN_PASSWORD e DATA_DIR.')
+checkPort(port)
+function checkPort(port){if(!Number.isInteger(port)||port<1024||port>65535)throw Error('PORT inválida')}
+if(live&&(!env.WOOVI_APP_ID||!env.INSPEC_API_TOKEN))throw Error('Configure as duas chaves antes de ativar o modo real.')
+const folder=(env.DATA_DIR||'./dados')+'/'+(live||catalog?'real':'teste')
+mkdirSync(folder,{recursive:true,mode:0o700})
+const db=new DatabaseSync(folder+'/db.sqlite')
+const run=(sql,...args)=>db.prepare(sql).run(...args),one=(s,...a)=>db.prepare(s).get(...a),all=(s,...a)=>db.prepare(s).all(...a)
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,hash TEXT,role TEXT,created INTEGER);
+CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT,price INTEGER,kind TEXT,published INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,title TEXT,type TEXT,parent TEXT,owner TEXT,mime TEXT,created INTEGER);
+CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),kind TEXT,label TEXT,value INTEGER,plate TEXT,status TEXT,created INTEGER,paid INTEGER,pix TEXT,result TEXT,ref TEXT);
+CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),wish TEXT,budget INTEGER,step TEXT,next TEXT,created INTEGER);
+CREATE TABLE IF NOT EXISTS cars(id TEXT PRIMARY KEY,caseId TEXT REFERENCES cases(id),name TEXT,price INTEGER,link TEXT,status TEXT,notes TEXT);
+CREATE TABLE IF NOT EXISTS visits(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),plate TEXT,service TEXT,day TEXT,notes TEXT,status TEXT,caseId TEXT,report TEXT);
+CREATE INDEX IF NOT EXISTS orders_user ON orders(user,status);`)
+const defaults=[
+ ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',499,'ebook'],['app','App INSPEC',1990,'app']]
+for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
+const salt=()=>randomBytes(24).toString('hex'),hash=(p,s=salt())=>s+':'+scryptSync(p,s,64).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
+if(!one("SELECT id FROM users WHERE role='admin'")){
+ const password=env.ADMIN_PASSWORD||randomBytes(15).toString('base64url')
+ if(password.length<12)throw Error('ADMIN_PASSWORD deve ter 12 caracteres ou mais')
+ run('INSERT INTO users VALUES(?,?,?,?,?,?)',uid(),'Neto','admin@inspecar.local',hash(password),'admin',Date.now())
+ console.log('Primeiro acesso admin@inspecar.local | Senha: '+(env.ADMIN_PASSWORD?'a definida no .env':password)+'\nGuarde a senha. Ela só aparece na criação da base.')
+}
+const sessions=new Map(),limits=new Map()
+const check=(ok,msg='Dados inválidos',code=400)=>{if(!ok)throw Object.assign(Error(msg),{codeHTTP:code})}
+const txt=(v,n=200)=>{check(typeof v==='string'&&v.trim()&&v.length<=n);return v.trim()}
+const money=n=>{check(Number.isSafeInteger(n)&&n>=0&&n<=1000000000,'Valor inválido');return n}
+const plate=x=>{let p=txt(x,10).toUpperCase().replace(/[ -]/g,'');check(/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(p),'Placa inválida');return p}
+const prices=()=>Object.fromEntries(all('SELECT id,price FROM items').map(i=>[i.id,i.price]))
+function bodyError(){check(false,'Requisição inválida')}
+async function read(q){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>65536)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
+function limit(k,n,t){let a=(limits.get(k)||[]).filter(i=>i>Date.now()-t);check(a.length<n,'Aguarde antes de tentar novamente.',429);limits.set(k,[...a,Date.now()])}
+const item=id=>one('SELECT * FROM items WHERE id=?',id)
+const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
+const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
+async function woovi(path='',payload){
+ const r=await fetch('https://api.woovi.com/api/v1/charge'+path,{method:payload?'POST':'GET',headers:{Authorization:env.WOOVI_APP_ID,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined,signal:AbortSignal.timeout(15000),redirect:'error'})
+ check(r.ok,'Woovi indisponível. Confira a cobrança no painel.',502)
+ const data=await r.json();return data.charge
+}
+function verify(c,o){return c&&c.correlationID===o.id&&Number.isSafeInteger(c.value)&&c.value===o.value}
+async function charge(user,kind,label,value,plate='',ref=''){
+ check(money(value)>0,'Valor deve ser positivo')
+ const old=one("SELECT * FROM orders WHERE user=? AND kind=? AND plate=? AND ref=? AND status IN ('gerando','pendente','verificar')",user,kind,plate,ref)
+ if(old)return old
+ const o={id:uid(),value}
+ run("INSERT INTO orders VALUES(?,?,?,?,?,?,'gerando',?,NULL,NULL,NULL,?)",o.id,user,kind,label,value,plate,Date.now(),ref)
+ try{
+ const c=live?await woovi('',{value,correlationID:o.id,comment:label.slice(0,100)}):{value,correlationID:o.id,brCode:'DEMONSTRAÇÃO • sem pagamento real'}
+ check(verify(c,o)&&c.brCode,'Resposta da Woovi não confirmada')
+ run("UPDATE orders SET status='pendente',pix=? WHERE id=? AND paid IS NULL",c.brCode,o.id)
+ }catch{run("UPDATE orders SET status='verificar' WHERE id=? AND paid IS NULL",o.id)}
+ return getOrder(o.id)
+}
+function summarize(raw){
+ const out={},map={marca:'Marca',modelo:'Modelo',marcamodelo:'Marca e modelo',anomodelo:'Ano modelo',anofabricacao:'Ano de fabricação',combustivel:'Combustível',cor:'Cor',municipio:'Município',uf:'UF',leilao:'Leilão',sinistro:'Sinistro',roubofurto:'Roubo ou furto',restricoes:'Restrições',gravame:'Gravame',ipva:'IPVA',licenciamento:'Licenciamento',multas:'Multas',recall:'Recall'}
+ function walk(v,depth=0){
+ if(!v||typeof v!=='object'||depth>12)return
+ for(const [k,x] of Object.entries(v)){
+ let n=k.normalize('NFD').toLowerCase().replace(/[^a-z]/g,'')
+ if(/propriet|pessoa|endereco|contato/.test(n))continue
+ if(Object.hasOwn(map,n)&&['boolean','number','string'].includes(typeof x)&&String(x).trim()){
+ const label=map[n],s=typeof x==='boolean'?(x?'Sim':'Não'):String(x).slice(0,180)
+ if(out[label]&&out[label]!==s)out[label]='Dados divergentes • solicitar revisão';else out[label]=s
+ }else walk(x,depth+1)
+ }}
+ walk(raw);return out
+}
+async function settle(id,simulate=false){
+ let o=getOrder(id);check(o,'Pedido inexistente',404)
+ if(o.paid||o.status==='expirada')return o
+ if(live){
+ const c=await woovi('/'+encodeURIComponent(id));check(verify(c,o),'Valor ou identificação divergente')
+ if(c.status==='EXPIRED')run("UPDATE orders SET status='expirada' WHERE id=? AND paid IS NULL",id)
+ if(c.status!=='COMPLETED'){
+ if(c.status==='ACTIVE'&&c.brCode)run("UPDATE orders SET status='pendente',pix=? WHERE id=? AND paid IS NULL",c.brCode,id)
+ return getOrder(id)
+ }
+ }else if(!simulate)return o
+ const query=o.kind==='placa'
+ if(!run("UPDATE orders SET paid=?,status=? WHERE id=? AND paid IS NULL",Date.now(),query?'consultando':'pago',id).changes)return getOrder(id)
+ if(query){
+ try{
+ const result=live?summarize(await upstreamQuery({plate:o.plate,token:env.INSPEC_API_TOKEN,key:id,timeout:120000,endpoint:3233})):
+ {'Ambiente':'Exemplo fictício • sem consulta externa','Marca e modelo':'Veículo de demonstração','Ano modelo':'2023','Cor':'Prata','Restrições':'Dados indisponíveis na simulação'}
+ check(Object.keys(result).length>0)
+ run("UPDATE orders SET result=?,status='concluída' WHERE id=?",JSON.stringify(result),id)
+ }catch{run("UPDATE orders SET status='revisão' WHERE id=?",id)}
+ }
+ return getOrder(id)
+}
+run("UPDATE orders SET status='revisão' WHERE status='consultando'")
+run("UPDATE orders SET status='verificar' WHERE status='gerando'")
+let busy=false
+if(live)setInterval(async()=>{if(busy)return;busy=true;try{
+ for(const {id} of all("SELECT id FROM orders WHERE status IN ('pendente','verificar') ORDER BY random() LIMIT 8"))await settle(id).catch(()=>{})
+}finally{busy=false}},45000).unref()
+const types={pdf:'application/pdf',mp4:'video/mp4',webm:'video/webm'}
+async function upload(q,u){
+ const id=uid(),path=folder+'/'+id,tmp=path+'.part',title=txt(u.get('title')),type=u.get('type'),ext=u.get('ext'),parent=u.get('parent'),mime=Object.hasOwn(types,ext)?types[ext]:null
+ check(mime,'Formato não aceito')
+ let owner=null
+ if(type==='report'){let v=one('SELECT * FROM visits WHERE id=?',parent);check(v&&v.status!=='Liberada'&&ext==='pdf');owner=v.user}
+ else check((type==='lesson'&&item(parent)?.kind==='course')||(type==='ebook'&&item(parent)?.kind==='ebook'&&ext==='pdf'),'Escolha o curso ou e-book correto')
+ const f=await open(tmp,'wx',0o600)
+ try{
+ let length=0
+ for await(const c of q){length+=c.length;check(length<=1024**3,'Limite de 1 GB por arquivo');await f.writeFile(c)}
+ await f.close()
+ const reader=await open(tmp,'r'),buf=Buffer.alloc(12);await reader.read(buf);await reader.close()
+ check(ext==='pdf'?buf.toString().startsWith('%PDF-'):ext==='mp4'?buf.toString('ascii',4,8)==='ftyp':buf.readUInt32BE(0)===0x1a45dfa3,'O arquivo não corresponde ao formato declarado')
+ renameSync(tmp,path)
+ run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',id,title,type,parent,owner,mime,Date.now())
+ if(owner)run("UPDATE visits SET report=? WHERE id=? AND status!='Liberada'",id,parent)
+ return {id}
+ }finally{await f.close();await unlink(tmp).catch(()=>{})}
+}
+function access(user,parent){
+ const i=item(parent)
+ return i&&(i.published&&i.price===0||one("SELECT id FROM orders WHERE user=? AND ref=? AND kind='produto' AND paid IS NOT NULL",user,parent))
+}
+function serveFile(q,r,user,id){
+ const f=one('SELECT * FROM files WHERE id=?',id)
+ check(f&&(user.role==='admin'||(f.type==='report'?f.owner===user.id&&one("SELECT id FROM visits WHERE report=? AND status='Liberada'",id):access(user.id,f.parent))),'Acesso indisponível',403)
+ const path=folder+'/'+f.id,size=statSync(path).size
+ let start=0,end=size-1,partial=q.headers.range
+ if(partial){const m=/^bytes=(\d+)-(\d*)$/.exec(partial);check(m,'Intervalo inválido',416);start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;check(start<=end,'Intervalo inválido',416);r.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size)}
+ r.writeHead(partial?206:200,{'Content-Type':f.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline; filename="inspecar.'+f.mime.split('/')[1]+'"'})
+ createReadStream(path,{start,end}).on('error',()=>r.destroy()).pipe(r)
+}
+const assets={'/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg'}
+const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp'}
+const server=http.createServer(async(q,r)=>{
+ try{
+ const send=data=>{r.setHeader('Content-Type','application/json');r.end(JSON.stringify(data))}
+ r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Referrer-Policy','no-referrer')
+ const url=new URL(q.url,base),path=url.pathname,post=q.method==='POST'
+ check(q.headers.host===new URL(base).host&&(!post||q.headers.origin===base),'Origem inválida',403)
+ check(post||q.method==='GET','Método inválido',405)
+ if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1})
+ if(Object.hasOwn(assets,path)){
+ const f=assets[path];r.setHeader('Content-Type',mimes[f.split('.').pop()])
+ let data=readFileSync('./public/'+f)
+ if(f==='index.html'){
+ const p=prices(),format=n=>(n/100).toLocaleString('pt-BR',{minimumFractionDigits:n%100?2:0})
+ data=data.toString().replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-p.placa-p.sinal,mBalance:p.completa-p.placa-p.sinal,...p})[k]))
+ }
+ return r.end(data)
+ }
+ const sid=digest((q.headers.cookie||'').match(/(?:^|; )inspec_session=([a-f0-9]+)/)?.[1]||''),session=sessions.get(sid)
+ const me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
+ if(path==='/api/start')return send({me,live,catalog,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
+ if(post&&path==='/api/auth'){
+ limit('auth:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),30,60000)
+ const b=await read(q),email=txt(b.email).toLowerCase(),password=txt(b.password,128)
+ check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&password.length>=8,'Use e-mail válido e senha de 8 caracteres ou mais')
+ let row=one('SELECT * FROM users WHERE email=?',email)
+ if(b.register){check(!row,'E-mail já cadastrado');run('INSERT INTO users VALUES(?,?,?,?,?,?)',uid(),txt(b.name,90),email,hash(password),'client',Date.now());row=one('SELECT * FROM users WHERE email=?',email)}
+ check(row&&timingSafeEqual(Buffer.from(row.hash),Buffer.from(hash(password,row.hash.split(':')[0]))),'E-mail ou senha inválidos',401)
+ const token=salt();sessions.delete(sid);sessions.set(digest(token),{id:row.id,until:Date.now()+8*3600000})
+ r.setHeader('Set-Cookie','inspec_session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800'+(secure?'; Secure':''))
+ return send({role:row.role})
+ }
+ if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
+ check(me,'Entre na sua conta',401)
+ if(path.startsWith('/file/'))return serveFile(q,r,me,path.slice(6))
+ const admin=me.role==='admin'
+ if(path.startsWith('/admin/'))check(admin,'Acesso restrito',403)
+ if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
+ if(path==='/admin/data')return send({live,catalog,clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/api/me'){
+ const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
+ return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
+ }
+ check(post,'Rota inexistente',404)
+ const b=await read(q)
+ if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Fale com Neto pelo WhatsApp.',503)
+ if(path==='/api/buy'){
+ check(!admin,'Use uma conta de cliente para comprar')
+ limit('buy'+me.id,10,60000)
+ const i=item(txt(b.id));check(i&&i.published&&i.price>0&&i.price===b.expected,'Atualize a página e verifique o preço')
+ if(i.id==='placa'){
+ const p=plate(b.plate)
+ const existing=one("SELECT * FROM orders WHERE user=? AND plate=? AND kind='placa' AND (status IN ('consultando','revisão') OR (paid IS NOT NULL AND paid>?)) ORDER BY created DESC",me.id,p,Date.now()-86400000)
+ return send(existing||await charge(me.id,'placa',i.title,i.price,p))
+ }
+ check(one('SELECT id FROM files WHERE parent=?',i.id)&&['course','ebook'].includes(i.kind)&&!access(me.id,i.id),'Produto indisponível ou já comprado')
+ return send(await charge(me.id,'produto',i.title,i.price,'',i.id))
+ }
+ if(path==='/api/check'){
+ const o=getOrder(txt(b.id));check(o&&(admin||o.user===me.id),'Pedido não encontrado',404)
+ limit('check'+me.id,40,60000)
+ return send(await settle(o.id,!live&&b.simulate===true))
+ }
+ if(path==='/admin/item'){
+ const id=b.id?txt(b.id):uid(),i=item(id),kind=i?.kind||b.kind
+ check(!b.id||i,'Produto não encontrado')
+ check(i||['course','ebook','service'].includes(kind))
+ const value=b.price===null&&!['base','placa'].includes(kind)&&id!=='placa'?null:money(b.price)
+ const p={...prices(),[id]:value}
+ check(p.sinal>0&&p.placa>0&&p.busca>0&&Math.min(p.completa,p.cautelar)>p.sinal+p.placa,'Confira preços, sinal e consulta')
+ run('INSERT OR REPLACE INTO items VALUES(?,?,?,?,?)',id,kind==='base'||id==='placa'?i.title:txt(b.title,90),value,kind,kind==='base'||id==='placa'||b.published?1:0)
+ return send({id})
+ }
+ if(path==='/admin/case'){
+ if(b.id)check(/^[a-f0-9-]{36}$/.test(b.id))
+ const id=b.id||uid(),user=customer(b.user)
+ check(!b.id||one('SELECT id FROM cases WHERE id=? AND user=?',id,user))
+ run('INSERT INTO cases VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET wish=excluded.wish,budget=excluded.budget,step=excluded.step,next=excluded.next',id,user,txt(b.wish),money(b.budget),txt(b.step),String(b.next||'').slice(0,500),Date.now())
+ return send({id})
+ }
+ if(path==='/admin/car'){
+ if(b.id)check(/^[a-f0-9-]{36}$/.test(b.id))
+ const id=b.id||uid()
+ check(one('SELECT id FROM cases WHERE id=?',b.caseId))
+ if(b.link)check(/^https?:\/\//i.test(txt(b.link,2000)),'URL inválida')
+ run('INSERT INTO cars VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,price=excluded.price,link=excluded.link,status=excluded.status,notes=excluded.notes',id,b.caseId,txt(b.name),money(b.price),b.link||'',txt(b.status),String(b.notes||'').slice(0,1200))
+ return send({id})
+ }
+ if(path==='/admin/visit'){
+ if(b.id)check(/^[a-f0-9-]{36}$/.test(b.id))
+ const id=b.id||uid(),user=customer(b.user),v=one('SELECT * FROM visits WHERE id=?',id)
+ if(b.caseId)check(one('SELECT id FROM cases WHERE id=? AND user=?',b.caseId,user),'A busca pertence a outro cliente')
+ check(['Agendada','Realizada'].includes(b.status)&&/^\d{4}-\d\d-\d\d$/.test(b.day))
+ check(!v||(v.status!=='Realizada'||b.status==='Realizada'),'A vistoria já foi realizada')
+ check(!v||(v.status!=='Liberada'&&v.user===user&&v.plate===plate(b.plate)&&v.service===b.service&&v.caseId===(b.caseId||'')),'Dados fixos da vistoria não podem mudar')
+ check(['cautelar','completa'].includes(b.service)&&(!b.caseId||b.service==='completa'))
+ run('INSERT INTO visits VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET status=excluded.status,day=excluded.day,notes=excluded.notes',id,user,plate(b.plate),b.service,b.day,String(b.notes||'').slice(0,1200),b.status,b.caseId||'')
+ return send({id})
+ }
+ if(path==='/admin/bill'){
+ const client=customer(b.user),ref=txt(b.ref)
+ const target=one('SELECT * FROM visits WHERE id=? AND user=?',ref,client)||one('SELECT * FROM cases WHERE id=? AND user=?',ref,client)
+ check(target&&!target.caseId,'Vistorias do CarHunter já estão incluídas')
+ const service=target.service||'busca',p=prices()
+ check(['sinal','saldo','busca'].includes(b.kind))
+ const prior=all("SELECT * FROM orders WHERE ref=? AND status!='expirada'",ref)
+ check(!prior.some(x=>x.kind===b.kind),'Cobrança já registrada')
+ let value=p.busca
+ if(service!=='busca'){
+ check(b.kind!=='busca')
+ const deposit=prior.find(x=>x.kind==='sinal')
+ if(b.kind==='sinal'){
+ check(target.status==='Agendada','Sinal apenas na reserva')
+ check(b.accepted===true,'Confirme o aceite já coletado')
+ const priorAgreement=one('SELECT * FROM agreements WHERE visit=?',ref)
+ if(priorAgreement&&prior.some(x=>x.kind==='sinal'))check(false,'Reserva existente')
+ if(priorAgreement)return send(await charge(client,'sinal',item(service).title+' • sinal',priorAgreement.deposit+priorAgreement.travel,target.plate,ref))
+ const credit=one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída'",b.credit,client,target.plate)
+ check(credit,'Selecione a consulta paga da mesma placa')
+ check(!one('SELECT visit FROM agreements WHERE credit=?',credit.id),'Crédito já usado')
+ const travel=money(b.travel);money(travel+p.sinal)
+ check(p[service]>p.sinal+credit.value)
+ run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',ref,credit.id,p[service],p.sinal,travel,txt(b.proof,500),Date.now())
+ value=money(p.sinal+travel)
+ }else{
+ check(target.status==='Realizada'&&deposit?.paid,'Confirme a realização e o sinal')
+ const a=one('SELECT * FROM agreements WHERE visit=?',ref)
+ value=a.price-a.deposit-getOrder(a.credit).value
+ }
+ }else check(b.kind==='busca')
+ return send(await charge(client,b.kind,item(service).title+' • '+b.kind,value,target.plate||'',ref))
+ }
+ if(path==='/admin/release'){
+ const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)
+ check(v?.report,'Anexe o laudo e confirme a realização')
+ check(one('SELECT id FROM orders WHERE ref=? AND kind=? AND paid IS NOT NULL',v.caseId||v.id,v.caseId?'busca':'saldo'),'Pagamento ainda não confirmado')
+ run("UPDATE visits SET status='Liberada' WHERE id=?",v.id);return send({})
+ }
+ check(false,'Rota inexistente',404)
+ }catch(e){if(!e.codeHTTP&&!live&&!secure)console.error(e);if(!r.headersSent){r.writeHead(e.codeHTTP||500,{'Content-Type':'application/json'});r.end(JSON.stringify({error:e.codeHTTP?e.message:'Operação não concluída. Verifique os dados.'}))}else r.destroy()}
+})
+db.exec('CREATE TABLE IF NOT EXISTS agreements(visit TEXT PRIMARY KEY,credit TEXT UNIQUE,price INTEGER,deposit INTEGER,travel INTEGER,proof TEXT,at INTEGER)')
+setInterval(()=>{const now=Date.now()
+ for(const [key,s] of sessions)if(s.until<=now)sessions.delete(key)
+ for(const [key,arr] of limits)if(arr.at(-1)<now-60000)limits.delete(key)
+},60000).unref()
+server.requestTimeout=1800000
+server.listen(port,'127.0.0.1',()=>console.log(base+' • '+(live?'REAL':catalog?'CATÁLOGO':'TESTE')+' • Painel '+base+'/admin'))
+
+server.once('listening',()=>{
+ if(process.platform==='win32'&&process.argv.includes('--open'))spawn('explorer.exe',[base+'/admin'],{stdio:'ignore'}).unref()
+})

@@ -1,0 +1,76 @@
+INSPECAR | Plataforma local para Windows
+=========================================
+
+1. Extraia a pasta inteira. Instale o Node.js 24 LTS em https://nodejs.org/ se necessário.
+2. Abra INICIAR.cmd. Mantenha a janela aberta. Não é preciso instalar pacotes.
+3. No primeiro uso, copie a senha aleatória do terminal. Ela só aparece ao criar a base.
+   Administrador    admin@inspecar.local
+   Painel           http://127.0.0.1:3030/admin
+   Loja             http://127.0.0.1:3030/
+4. Abra a loja em janela anônima, clique em Minha conta e crie um cliente de teste.
+   Use janelas separadas para manter as duas sessões. O login é por e-mail e senha.
+   O botão Google fictício foi substituído. Não há integração Google ou importação de contas.
+5. Feche o terminal para parar. Os dados ficam na pasta dados. Com o servidor parado,
+   copie a pasta inteira para backup. Não envie a pasta dados nem o .env para terceiros.
+
+ROTEIRO DE TESTE
+
+• Ajuste um preço no painel e recarregue a loja. Valores salvos em reais, com centavos.
+• Cursos e e-books — selecione um produto existente ou crie outro. Envie aulas MP4 ou
+  WebM e materiais PDF, até 1 GB por arquivo. A ordem é a de envio. Para uso amplo em
+  navegadores, prefira MP4 H.264/AAC. Cada PDF cadastrado como e-book fica disponível
+  na biblioteca do comprador. Não carregue um curso parcialmente pronto como publicado.
+  Deixe desmarcado Publicar durante o preparo. Para a primeira venda, é preciso conteúdo.
+  Preço zero concede acesso gratuito. Em branco indica preço sob consulta.
+• Na loja, abra o produto, gere a cobrança e escolha Simular pagamento. Acesso em Minha
+  conta, Cursos ou E-books. O aplicativo INSPEC fica desativado.
+• Consulte uma placa na conta cliente. Após pagar, confira o resumo e a opção de imprimir.
+  A mesma placa do mesmo cliente reaproveita a consulta paga por 24 horas.
+• Vistoria avulsa — cadastre como Agendada. Em Gerenciar selecione o crédito da consulta,
+  informe a taxa de deslocamento em reais e a referência do aceite coletado externamente.
+  Gere o sinal. O cliente o encontra em Minha conta > Pagamentos. Após pagamento e
+  conclusão, salve como Realizada. Envie o laudo PDF e gere o saldo. Após quitação,
+  clique em Liberar laudo. O cliente encontra o arquivo em Minhas vistorias.
+  Nesta versão o aceite é atestado pelo administrador. Não há assinatura eletrônica,
+  cálculo automático de rota ou agenda inteligente.
+• CarHunter — crie uma busca com cliente, critérios, orçamento e próxima ação.
+  Clique em Gerenciar. Cadastre os veículos, links, avaliações, motivos e etapas.
+  Gere a cobrança única do pacote. Ao cadastrar uma vistoria vinculada, selecione
+  Mecânica, o mesmo cliente e a busca. O pacote pago permite liberar vários laudos sem
+  novas cobranças. O cliente vê a etapa da busca. As notas de negociação são internas.
+  Não há robô de pesquisa no Facebook Marketplace ou na OLX.
+• Faturamento — consulte por período. Valores brutos pagos, sem taxas ou estornos.
+  O modo teste mantém números fictícios em uma base separada.
+• Os anúncios públicos, o app e seus dados continuam sendo exemplos. Rascunhos de
+  anúncios são locais. As solicitações comerciais continuam pelo WhatsApp.
+• Para rodar a bateria de testes isolada, abra o terminal na pasta e use node test.mjs.
+
+INTEGRAÇÕES E LIMITES
+
+Esta é uma versão local, vinculada apenas a 127.0.0.1. Não substitui o site publicado.
+Loja, área de membros, mídia, pagamentos e painel usam a mesma origem. Não importa
+históricos da INSPEC existente. Não exponha diretamente este servidor à internet.
+
+O modo padrão é test. Não há chaves, vídeos pagos ou livros reais incluídos.
+O arquivo inspec.mjs reaproveita o adaptador fornecido em INSPEC_WEB_ATUAL.zip.
+O seletor interno 3233 do site anterior aponta para /api/v1/consultas/3342/execute.
+Autorização Bearer com INSPEC_API_TOKEN. Não use o token no navegador.
+O cliente recebe um resumo de campos reconhecidos. Revise o mapeamento com
+respostas reais antes de vender. Não interpretamos campo ausente como histórico limpo.
+Pedidos pagos com resposta inválida entram em revisão, sem repetição automática.
+Resolva esses casos com o suporte e o fornecedor antes de nova cobrança.
+
+Woovi — POST https://api.woovi.com/api/v1/charge, GET /api/v1/charge/{correlationID}.
+Usa Pix Copia e Cola. Confirmação por consulta no servidor, ao clicar em Verificar
+ou por rotina de conciliação enquanto o servidor estiver aberto. Não usa webhook.
+O fluxo compara ID, valor em centavos e status COMPLETED. Revisar cobranças antigas
+no painel. Reembolsos e resolução de divergências são externos nesta versão.
+
+Somente após homologar as integrações, copie .env.example para .env. Configure
+INSPEC_API_TOKEN e WOOVI_APP_ID no servidor. MODE=live habilita cobranças e consultas
+reais e cria outra base com outro acesso inicial. Preços e uploads de teste não migram.
+Para voltar à simulação, restaure MODE=test e reinicie. Não guarde chaves no ZIP.
+
+Antes do lançamento público, planeje integração de contas com a INSPEC, HTTPS,
+recuperação de senha, revisão de permissões, monitoramento, retenção de dados,
+análise de arquivos, backups e homologação dos pagamentos e resultados reais.

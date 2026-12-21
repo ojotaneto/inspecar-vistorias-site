@@ -1,0 +1,96 @@
+const $=s=>document.getElementById(s),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),br=n=>n==null?'Sob consulta':(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),date=t=>new Date(t).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
+const names={main:'Visão geral',clients:'Clientes',visits:'Vistorias',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
+let D,tab='main',selected='',timer
+function tell(s){$('error').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('error').textContent='',6500)}
+async function req(url,data,file){
+ const r=await fetch(url,data||file?{method:'POST',body:file||JSON.stringify(data)}:{})
+ const j=await r.json();if(!r.ok)throw Error(j.error);return j
+}
+window.onunhandledrejection=e=>tell(e.reason.message)
+const client=id=>esc(D.clients.find(x=>x.id===id)?.name),prod=id=>esc(D.items.find(x=>x.id===id)?.title)
+const button=(s,fn)=>'<button class="minor" type="button" onclick="'+fn+'">'+s+'</button>'
+const table=(titles,rows)=>'<div class="table"><table><thead><tr>'+titles.split('|').map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<p style="padding:20px">Sem registros.</p>':'')+'</div>'
+const metrics=items=>'<div class="metrics">'+items.map(([t,v])=>'<div class="metric"><div class="muted">'+t+'</div><b>'+v+'</b></div>').join('')+'</div>'
+const inp=(k,t,v='',type='text',attr='required')=>'<label>'+t+'<input name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+attr+'></label>'
+const price=(k,t,n,opt=false)=>inp(k,t+' (R$)',n==null?'':(n/100).toFixed(2),'number','min="0" step=".01" '+(opt?'':'required'))
+const select=(k,t,opts,v)=>'<label>'+t+'<select required name="'+k+'">'+opts.map(a=>{const [key,label]=Array.isArray(a)?a:[a,a];return '<option value="'+esc(key)+'" '+(key===v?'selected':'')+'>'+esc(label)+'</option>'}).join('')+'</select></label>'
+const users=(v)=>select('user','Cliente',[['','Selecione'],...D.clients.filter(x=>!v||x.id===v).map(x=>[x.id,x.name+' • '+x.email])],v)
+const form=(path,body,label='Salvar',id='')=>'<form data-path="'+path+'" data-id="'+id+'">'+body+'<button class="cta">'+label+'</button></form>'
+async function go(t=tab,id=''){
+ tab=t;selected=id
+ const session=await req('/api/start')
+ $('side').innerHTML='<a class="logo" href="/">INSPE<span>CAR</span></a>'
+ if(session.me?.role!=='admin'){
+ $('page').innerHTML='<div class="auth"><div class="label">INSPECAR</div><h1>Administração</h1>'+(session.me?'<button class="cta" onclick="logout()">Sair da conta de cliente</button>':form('/api/auth',inp('email','E-mail','admin@inspecar.local','email')+inp('password','Senha','','password'),'Entrar'))+'</div>';return
+ }
+ D=await req('/admin/data')
+ $('side').innerHTML+=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
+ $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'
+ render()
+}
+async function logout(){await req('/api/out',{});location.reload()}
+function sum(list){return br(list.reduce((s,x)=>s+x.value,0))}
+function orderTable(rows){
+ return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),client(o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.paid?'—':button('Verificar',"verify('"+o.id+"')")]))
+}
+async function verify(id){await req('/api/check',{id});await go(tab,selected)}
+function render(){
+ const v=$('view'),paid=D.orders.filter(o=>o.paid),vis=D.visits.filter(x=>x.status!=='Agendada')
+ if(tab==='main'){
+ v.innerHTML=metrics([['Recebido no mês',sum(paid.filter(o=>date(o.paid).slice(3)===date(Date.now()).slice(3)))],['Clientes',D.clients.length],['Vistorias realizadas',vis.length],['Buscas ativas',D.cases.filter(x=>!['Entregue','Cancelada'].includes(x.step)).length]])+'<h2>Últimas cobranças</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
+ }
+ if(tab==='orders'){
+ v.innerHTML='<form id="period">'+inp('from','De',today().slice(0,8)+'01','date')+inp('to','Até',today(),'date')+'<button class="cta">Filtrar</button></form><p>Recebimentos brutos pela data de confirmação. Pendências pela data de criação. Sem deduzir taxas ou estornos.</p><div id="ledger"></div>'
+ $('period').onsubmit=e=>{e?.preventDefault();const {from,to}=Object.fromEntries(new FormData($('period'))),rows=D.orders.filter(o=>{const d=date(o.paid||o.created).split('/').reverse().join('-');return from<=d&&d<=to}),p=rows.filter(o=>o.paid)
+ $('ledger').innerHTML=metrics([['Recebido',sum(p)],['Pendente',sum(rows.filter(x=>!x.paid&&x.status!=='expirada'))],['Consultas',sum(p.filter(x=>x.kind==='placa'))],['CarHunter',sum(p.filter(x=>x.kind==='busca'))],['Vistorias',sum(p.filter(x=>['saldo','sinal'].includes(x.kind)))],['Produtos',sum(p.filter(x=>x.kind==='produto'))]])+orderTable(rows)}
+ $('period').onsubmit();return
+ }
+ if(tab==='clients'){
+ v.innerHTML='<input id="search" placeholder="Buscar por nome ou e-mail"><div id="list"></div>'
+ $('search').oninput=()=>{$('list').innerHTML=table('Cliente|E-mail|Cadastro|Vistorias|Total pago',D.clients.filter(x=>(x.name+x.email).toLowerCase().includes($('search').value.toLowerCase())).map(x=>[esc(x.name),esc(x.email),date(x.created),vis.filter(z=>z.user===x.id).length,sum(paid.filter(o=>o.user===x.id))]))};$('search').oninput();return
+ }
+ if(tab==='prices'||tab==='library'){
+ const library=tab==='library'
+ const list=D.items.filter(i=>library?['course','ebook'].includes(i.kind):true)
+ v.innerHTML='<p>Alterações valem para novos pedidos. Preço vazio indica sob consulta. O app permanece desativado.</p>'+form('/admin/item',select('kind','Categoria',library?[['course','Curso'],['ebook','E-book']]:[['service','Outro serviço']])+inp('title','Nome')+price('price','Preço',null,true)+'<label><input name="published" type="checkbox" checked> Publicar</label>','Adicionar')+list.map(i=>'<div class="panel"><h3>'+esc(i.title)+'</h3>'+form('/admin/item',(i.kind==='base'||i.id==='placa'?'':inp('title','Nome',i.title))+price('price','Preço',i.price,i.kind!=='base'&&i.id!=='placa')+(i.kind==='base'||i.id==='placa'?'':'<label><input name="published" type="checkbox" '+(i.published?'checked':'')+'> Publicar</label>'),'Salvar preço',i.id)+(library?fileList(i.id)+upload(i.id,i.kind==='course'?'lesson':'ebook'):'')+'</div>').join('');return
+ }
+ if(tab==='visits'){
+ const x=D.visits.find(x=>x.id===selected)||{}
+ v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',['Agendada','Realizada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
+ if(x.id&&x.status!=='Liberada'){
+ const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
+ v.innerHTML+='<h2>'+esc(x.plate)+' • '+client(x.user)+'</h2>'+fileList(x.id)+upload(x.id,'report')
+ if(!x.caseId){
+ if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',D.orders.filter(o=>o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)]))+price('travel','Deslocamento',0)+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
+ if(x.status==='Realizada'&&!orders.some(o=>o.kind==='saldo'))v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'saldo'),'Cobrar saldo')
+ v.innerHTML+=orderTable(orders)}
+ if(x.status==='Realizada')v.innerHTML+=form('/admin/release','','Liberar laudo após quitação',x.id)
+ }
+ return
+ }
+ const c=D.cases.find(x=>x.id===selected)||{}
+ v.innerHTML='<p>Cadastre manualmente oportunidades da OLX e do Facebook Marketplace. Busca automática por IA prevista para uma próxima versão.</p>'+form('/admin/case',users(c.user)+inp('wish','Modelo e critérios',c.wish)+price('budget','Orçamento',c.budget)+select('step','Etapa',['Em busca','Em vistoria','Negociação','Entregue','Cancelada'],c.step)+inp('next','Próxima ação',c.next,'text',''),'Salvar busca',c.id)+table('Cliente|Busca|Orçamento|Etapa|Próxima ação|Vistorias|',D.cases.map(x=>[client(x.user),esc(x.wish),br(x.budget),esc(x.step),esc(x.next),vis.filter(y=>y.caseId===x.id).length,button('Gerenciar',"go('cases','"+x.id+"')")]))
+ if(c.id){
+ v.innerHTML+='<h2>'+client(c.user)+' • '+esc(c.wish)+'</h2>'+ (D.orders.some(o=>o.ref===c.id&&o.status!=='expirada')?orderTable(D.orders.filter(o=>o.ref===c.id)):form('/admin/bill',hidden(c.user,c.id,'busca'),'Cobrar pacote CarHunter'))+'<h2>Veículos da busca</h2>'+[{},...D.cars.filter(x=>x.caseId===c.id)].map(a=>form('/admin/car','<input type="hidden" name="caseId" value="'+c.id+'">'+inp('name','Veículo',a.name)+price('price','Preço',a.price)+inp('link','Link do anúncio',a.link,'url','')+select('status','Situação',['Selecionado','Descartado','Agendado','Vistoriado','Aprovado','Reprovado','Comprado'],a.status)+inp('notes','Notas ou motivo',a.notes,'text','')+(a.link?'<a href="'+esc(a.link)+'" target="_blank" rel="noopener noreferrer">Abrir anúncio</a>':''),a.id?'Atualizar':'Adicionar veículo',a.id)).join('')+visitTable(D.visits.filter(x=>x.caseId===c.id))
+ }
+}
+function hidden(user,ref,kind){return '<input type="hidden" name="user" value="'+user+'"><input type="hidden" name="ref" value="'+ref+'"><input type="hidden" name="kind" value="'+kind+'">'}
+function visitTable(rows){return table('Data|Cliente|Placa|Serviço|Situação|',rows.map(x=>[x.day.split('-').reverse().join('/'),client(x.user),esc(x.plate),x.caseId?'CarHunter':prod(x.service),x.status,x.status==='Liberada'?'Concluída':button('Gerenciar',"go('visits','"+x.id+"')")]))}
+function fileList(id){return D.files.filter(x=>x.parent===id).map(x=>'<a class="minor" href="/file/'+x.id+'" target="_blank">'+esc(x.title)+'</a>').join(' ')}
+function upload(id,type){return form('/admin/upload',inp('title',type==='lesson'?'Nome da aula':'Título do PDF')+'<label>Arquivo de até 1 GB<input required name="file" type="file" accept="'+(type==='lesson'?'.pdf,.webm,.mp4':'.pdf')+'"></label><input type="hidden" name="parent" value="'+id+'"><input type="hidden" name="type" value="'+type+'">','Enviar arquivo')}
+document.addEventListener('submit',async e=>{
+ const f=e.target,path=f.dataset.path;if(!path)return;e.preventDefault()
+ const data=Object.fromEntries(new FormData(f))
+ if(f.dataset.id)data.id=f.dataset.id
+ const b=f.querySelector('button');b.disabled=true;b.textContent='Processando…'
+ try{
+ for(const k of ['price','travel','budget'])if(k in data)data[k]=data[k]===''?null:Math.round(Number(data[k])*100)
+ data.published=!!data.published;data.accepted=!!data.accepted
+ let result
+ if(path==='/admin/upload'){let {file,type,parent,title}=data;result=await req(path+'?'+new URLSearchParams({type,parent,title,ext:file.name.split('.').pop().toLowerCase()}),null,file)}
+ else result=await req(path,data)
+ await go(tab,['/admin/case','/admin/visit'].includes(path)?result.id:selected)
+ tell(path==='/admin/bill'?'Cobrança disponível em Minha conta • Pagamentos.':'Salvo.')
+ }catch(err){tell(err.message);b.disabled=false;b.textContent='Tentar novamente'}
+})
+go()
