@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,user TEXT REFERENCES users(
 CREATE TABLE IF NOT EXISTS cars(id TEXT PRIMARY KEY,caseId TEXT REFERENCES cases(id),name TEXT,price INTEGER,link TEXT,status TEXT,notes TEXT);
 CREATE TABLE IF NOT EXISTS visits(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),plate TEXT,service TEXT,day TEXT,notes TEXT,status TEXT,caseId TEXT,report TEXT);
 CREATE INDEX IF NOT EXISTS orders_user ON orders(user,status);`)
+db.exec('CREATE TABLE IF NOT EXISTS store_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
+run('INSERT OR IGNORE INTO store_settings VALUES(1,0)')
+const storeEnabled=()=>one('SELECT enabled FROM store_settings WHERE id=1')?.enabled===1
 const defaults=[
  ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',499,'ebook'],['app','App INSPEC',1990,'app']]
 for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
@@ -227,17 +230,20 @@ const server=http.createServer(async(q,r)=>{
  let data=readFileSync('./public/'+f)
  if(f==='index.html'){
  const p=prices(),format=n=>(n/100).toLocaleString('pt-BR',{minimumFractionDigits:n%100?2:0})
- data=data.toString().replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-p.placa-p.sinal,mBalance:p.completa-p.placa-p.sinal,...p})[k]))
+ data=data.toString()
+ if(!storeEnabled())data=data.replace(/<!-- STORE START -->[\s\S]*?<!-- STORE END -->/g,'')
+ data=data.replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-p.placa-p.sinal,mBalance:p.completa-p.placa-p.sinal,...p})[k]))
  }
  return r.end(data)
  }
  const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado','Vendido')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
  if(path.startsWith('/foto/')&&!post){
+ check(owner||storeEnabled(),'Foto indisponível',404)
  const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado','Vendido')))",path.slice(6),Number(owner))
  check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(pic.bytes)
  }
- if(path==='/api/listings'&&!post)return send(listCars(false))
- if(path==='/api/start')return send({me,live,catalog,google:!!googleId,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
+ if(path==='/api/listings'&&!post)return send(storeEnabled()?listCars(false):[])
+ if(path==='/api/start')return send({me,live,catalog,storeEnabled:storeEnabled(),google:!!googleId,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
  if(post&&path==='/api/auth'){
  limit('auth:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),30,60000)
  const b=await read(q),email=txt(b.email).toLowerCase(),password=txt(b.password,128)
@@ -267,7 +273,7 @@ const server=http.createServer(async(q,r)=>{
  const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({live,catalog,listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
  return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
@@ -275,6 +281,12 @@ const server=http.createServer(async(q,r)=>{
  check(post,'Rota inexistente',404)
  const b=await read(q)
  if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Fale com Neto pelo WhatsApp.',503)
+ if(path==='/admin/store'){
+ check(owner,'Acesso restrito',403)
+ check(typeof b.enabled==='boolean','Estado da loja inválido')
+ run('UPDATE store_settings SET enabled=? WHERE id=1',Number(b.enabled))
+ return send({storeEnabled:storeEnabled()})
+ }
  if(path==='/admin/listing/action'){
  const id=txt(b.id), listing=one('SELECT * FROM listings WHERE id=?',id)
  check(listing,'Anúncio inexistente',404)
