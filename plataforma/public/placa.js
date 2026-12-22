@@ -7,6 +7,9 @@ input.addEventListener('input',()=>{
  input.removeAttribute('aria-invalid');
  msg.textContent='';
  const plate=normalizePlate(input.value);
+ msg.classList.toggle('valid',!!plate);
+ if(plate)msg.textContent='Placa no formato correto.';
+ else if(input.value.trim().replace(/[- ]/g,'').length>=7){input.setAttribute('aria-invalid','true');msg.textContent='Use o formato ABC1234 ou ABC1D23.'}
  assist.href=plate?'https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! Quero consultar a placa '+plate+'.'):original;
 });
 document.getElementById('check').addEventListener('submit',e=>{
@@ -42,7 +45,29 @@ function setMenu(open){
  el('hamb').setAttribute('aria-expanded',String(open))
  el('hamb').textContent=open?'×':'☰'
 }
-el('hamb').onclick=()=>setMenu(!el('links').classList.contains('expanded'))
+el('hamb').onclick=()=>{
+ const open=!el('links').classList.contains('expanded')
+ setMenu(open)
+ if(open)el('links').querySelector('a').focus({preventScroll:true})
+}
+document.addEventListener('focusin',e=>{if(!e.target.closest('#links,#hamb'))setMenu(false)})
+const dock=document.querySelector('.dock')
+const targets=[...document.querySelectorAll('section[id]')]
+function track(){
+ dock.classList.toggle('visible',scrollY>120)
+ const active=targets.find(section=>{
+  const rect=section.getBoundingClientRect()
+  return rect.top<=innerHeight*.42&&rect.bottom>innerHeight*.42
+ })
+ for(const link of document.querySelectorAll('.dock a,#links a')){
+  if(active&&link.hash==='#'+active.id)link.setAttribute('aria-current','location')
+  else link.removeAttribute('aria-current')
+ }
+}
+let scheduled=false
+addEventListener('scroll',()=>{if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;track()})}},{passive:true})
+addEventListener('resize',track)
+track()
 document.addEventListener('click',e=>{if(!e.target.closest('#hamb'))setMenu(false)})
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&el('links').classList.contains('expanded')){setMenu(false);el('hamb').focus()}
@@ -64,13 +89,30 @@ function showPanel(title,body,back=null){
 }
 let cars=[]
 function market(filter='Todos'){
- el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img alt="" loading="lazy" style="aspect-ratio:1.5;height:auto;object-fit:cover" src="/foto/'+c.cover+'" alt="">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||'<p style="grid-column:1/-1">Nenhum veículo disponível nesta seleção. <a href="#carhunter">Peça uma busca ao CarHunter</a></p>'
+ el('filters').hidden=!cars.length
+ const empty=cars.length?'<div class="empty">Nenhum carro nesta categoria.<br><button type="button" onclick="market();el(\'filters\').firstElementChild.focus()">Ver todos os veículos</button></div>':'<div class="empty"><b>Sem veículos em estoque no momento.</b><br>Me diga o que procura e eu busco para você.<br><a href="#carhunter">Iniciar minha busca</a></div>'
+ el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img alt="" loading="lazy" src="/foto/'+c.cover+'">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||empty
  for(let b of el('filters').children)b.setAttribute('aria-pressed',b.textContent===filter)
 }
 el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
 function car(i){
  const c=cars[i]
- showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+c.photos.map(id=>'<img loading="lazy" style="height:auto;border-radius:10px" src="/foto/'+id+'" alt="Foto do veículo">').join('')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8)))
+ showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+(c.photos.length?'<div class="gallery" tabindex="0" role="region" aria-label="Fotos de '+clean(c.name)+'">'+c.photos.map((id,n)=>'<img loading="lazy" src="/foto/'+id+'" alt="'+clean(c.name)+' • foto '+(n+1)+' de '+c.photos.length+'">').join('')+'</div>':'')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8)))
+ const gallery=content.querySelector('.gallery')
+ if(gallery&&c.photos.length>1){
+  gallery.insertAdjacentHTML('afterend','<div class="line galleryNav"><button class="minor">Anterior</button><small aria-live="polite">1 / '+c.photos.length+'</small><button class="minor">Próxima</button></div>')
+  const nav=gallery.nextElementSibling
+  const update=()=>{
+   const index=Math.round(gallery.scrollLeft/gallery.clientWidth)
+   nav.querySelector('small').textContent=(index+1)+' / '+c.photos.length
+   nav.firstElementChild.disabled=index===0
+   nav.lastElementChild.disabled=index>=c.photos.length-1
+  }
+  nav.firstElementChild.onclick=()=>gallery.scrollBy(-gallery.clientWidth,0)
+  nav.lastElementChild.onclick=()=>gallery.scrollBy(gallery.clientWidth,0)
+  gallery.onscroll=update
+  update()
+ }
 }
 const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Falar com Neto'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
@@ -80,7 +122,7 @@ async function api(path,b){
  const data=await r.json();if(!r.ok)throw Error(data.error)
  return data
 }
-window.onunhandledrejection=e=>showPanel('Não foi possível concluir','<p>'+clean(e.reason.message)+'</p><button class="contact" onclick="location.reload()">Atualizar</button>')
+window.onunhandledrejection=e=>showPanel('Não foi possível concluir','<p>'+clean(e.reason instanceof TypeError?'Confira sua conexão e tente novamente.':e.reason.message)+'</p><button class="contact" onclick="location.reload()">Atualizar</button>')
 let googleReady,googleAfter
 async function googleButton(after){
  const box=el('googleButton')
@@ -111,10 +153,20 @@ async function googleButton(after){
  }catch{box.textContent='Google indisponível. Recarregue a página para tentar de novo.'}
 }
 function auth(after,register=false){
- showPanel(register?'Criar conta':'Entrar na INSPECAR',(cfg?.google?'<div id="googleButton" style="display:grid;justify-items:center;margin:16px 0" role="status">Carregando Google…</div><p style="text-align:center">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required autocomplete="email" name="email"></label><label>Senha<input type="password" autocomplete="'+(register?'new-password':'current-password')+'" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
+ showPanel(register?'Criar conta':'Entrar na INSPECAR',(cfg?.google?'<div id="googleButton" role="status">Carregando Google…</div><p class="or">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required autocomplete="email" name="email"></label><label>Senha<input type="password" autocomplete="'+(register?'new-password':'current-password')+'" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
  if(cfg?.google)googleButton(after)
  el('switch').onclick=()=>auth(after,!register)
- el('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('auth',{...Object.fromEntries(new FormData(e.target)),register});await setup();after()}catch(err){el('warning').textContent=err.message}}
+ el('loginForm').onsubmit=async e=>{
+  e.preventDefault()
+  const form=e.target,button=form.querySelector('button'),label=button.textContent
+  button.disabled=true;button.textContent=register?'Criando conta…':'Entrando…'
+  try{
+   await api('auth',{...Object.fromEntries(new FormData(form)),register})
+   await setup()
+   if(panel.open&&form.isConnected)await after()
+  }catch(err){form.querySelector('#warning').textContent=err.message}
+  finally{button.disabled=false;button.textContent=label}
+ }
 }
 function products(){
  const titles={service:'Serviço',course:'Curso',ebook:'E-book',app:'Monitoramento'}
@@ -122,17 +174,18 @@ function products(){
  el('extras').querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>product(b.dataset.product))
 }
 async function setup(){
- cfg=await api('start');cars=await api('listings');market()
+ cfg=await api('start')
+ document.querySelector('.alternatives').hidden=cfg.catalog
  el('who').textContent=cfg.me?cfg.me.name.split(' ')[0]:'Minha conta'
  el('mode').hidden=cfg.live||cfg.catalog
  if(cfg.catalog){
- el('check').querySelector('button').textContent='Pedir pelo WhatsApp'
- el('guide').textContent='Atendimento por WhatsApp. Confira a placa antes de enviar a mensagem.'
- }
+ el('check').querySelector('button').textContent='Pedir no WhatsApp'
+ el('guide').textContent='Confira a placa antes de enviar a mensagem.'
+ }else el('guide').textContent='Pague por Pix e veja o resultado em Minha conta.'
  products()
 }
 function row(o){return '<button class="item" onclick="openOrder(\''+o.id+'\')">'+clean(o.label)+' '+clean(o.plate)+' • '+realPrice(o.value)+'<small>'+new Date(o.created).toLocaleDateString('pt-BR')+' • '+clean(o.status)+'</small></button>'}
-const empty='<p>Nenhum registro até o momento.</p>'
+const empty='<p class="empty">Nenhum registro até o momento.</p>'
 async function account(page='home'){
  if(!cfg)await setup()
  if(!cfg.me)return auth(()=>account(page))
@@ -144,10 +197,11 @@ async function account(page='home'){
  el('out').onclick=async()=>{await api('out',{});location.reload()};return
  }
  const show=html=>showPanel(tabs[page][0],html,()=>account())
- if(page==='orders')show(profile.orders.map(row).join('')||empty)
- if(page==='history')show((profile.orders.filter(x=>x.kind==='placa').map(row).join('')||empty)+'<button class="cta" onclick="panel.close();location.hash=\'consulta\'">Consultar placa</button>')
- if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||empty)
- if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+'</div>').join('')||empty)
+ const placeholder=(text,target,label)=>'<p class="empty">'+text+'</p>'+(target?'<a class="contact" href="#'+target+'" onclick="panel.close()">'+label+'</a>':'')
+ if(page==='orders')show(profile.orders.map(row).join('')||placeholder('Seus pedidos e pagamentos aparecerão aqui.'))
+ if(page==='history')show((profile.orders.filter(x=>x.kind==='placa').map(row).join('')||placeholder('Nenhuma consulta de placa nesta conta.'))+'<button class="cta" onclick="panel.close();location.hash=\'consulta\'">Consultar placa</button>')
+ if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||placeholder('Você ainda não iniciou uma busca.','carhunter','Conhecer o CarHunter'))
+ if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias'))
  if(page==='learn'||page==='book')show(cfg.items.filter(i=>i.kind===(page==='learn'?'course':'ebook')).map(i=>'<button class="item" onclick="product(\''+i.id+'\')">'+clean(i.title)+'<small>'+(profile.available.includes(i.id)?'Abrir':!i.ready?'Em breve':realPrice(i.price))+'</small></button>').join('')||empty)
 
  if(page==='help'){
@@ -157,6 +211,7 @@ async function account(page='home'){
  if(page==='app')show('<div class="label">Em desenvolvimento</div><h3>Monitoramento do veículo</h3><p>O app INSPEC ainda não foi lançado. Veja um exemplo do painel com o carro ligado.</p><div class="sheet">Rotação do motor <b>850 rpm</b></div><div class="sheet">Temperatura do motor <b>89 °C</b></div><div class="sheet">Tensão da bateria <b>13,9 V</b></div><small>Dados simulados. Nenhum carro conectado.</small>'+wa('Olá, Neto! Gostaria de saber quando o app INSPEC estiver disponível.','Pedir aviso de lançamento'))
 }
 async function product(id){
+ if(!cfg)await setup()
  if(!cfg.me)return auth(()=>product(id))
  profile=await api('me')
  const i=cfg.items.find(x=>x.id===id),files=profile.files.filter(f=>f.parent===id)
@@ -176,7 +231,7 @@ async function startPlate(p){
  el('buyNow').onclick=()=>buy(i.id,p)
 }
 async function buy(id,plate){
- el('buyNow').disabled=true
+ el('buyNow').disabled=true;el('buyNow').textContent='Gerando Pix…'
  displayOrder(await api('buy',{id,plate,expected:cfg.items.find(i=>i.id===id).price}))
 }
 async function openOrder(id){
@@ -198,4 +253,10 @@ function displayOrder(o){
  if(el('copy'))el('copy').onclick=async()=>{el('pix').select();try{await navigator.clipboard.writeText(o.pix);el('copy').textContent='Copiado'}catch{el('copy').textContent='Use Ctrl+C para copiar'}}
  if(el('verify'))el('verify').onclick=async()=>{el('verify').disabled=true;el('verify').textContent='Verificando…';const order=await api('check',{id:o.id,simulate:!cfg.live});if(panel.open&&el('verify'))displayOrder(order)}
 }
-setup()
+
+async function stock(){
+ try{cars=await api('listings');market()}
+ catch{el('inventory').innerHTML='<div class="empty">Não foi possível carregar o estoque. <button onclick="stock()">Tentar de novo</button></div>'}
+}
+stock()
+setup().catch(()=>{el('extras').innerHTML='<div class="empty">Não foi possível carregar os produtos. <button onclick="setup()">Tentar de novo</button></div>'})

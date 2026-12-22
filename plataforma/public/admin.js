@@ -1,5 +1,15 @@
 const $=s=>document.getElementById(s),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),br=n=>n==null?'Sob consulta':(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),date=t=>new Date(t).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
 const names={main:'Visão geral',listings:'Veículos à venda',clients:'Clientes',visits:'Vistorias',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
+const icons={
+ main:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ listings:'M3 18v-6l3-7h12l3 7v6H3Zm0-7h18M6 15h2m8 0h2M5 18v2m14-2v2',
+ clients:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+ visits:'M5 5h14v16H5zM9 3h6v4H9zM8 14l3 3 5-6',
+ cases:'M18 10A7 7 0 1 1 4 10a7 7 0 1 1 14 0Zm-2 5 6 6',
+ orders:'M3 4v17h18M8 17v-5m5 5V5m5 12V9',
+ prices:'M3 3h9l9 9-9 9-9-9zM8 8h1',
+ library:'M3 4h5q4 0 4 3 0-3 4-3h5v15h-6l-3 2-3-2H3zM12 7v14'
+}
 let D,tab='main',selected='',timer
 function tell(s){$('error').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('error').textContent='',6500)}
 async function req(url,data,file){
@@ -10,7 +20,10 @@ async function req(url,data,file){
  }
  const j=await r.json();if(!r.ok)throw Error(j.error);return j
 }
-window.onunhandledrejection=e=>tell(e.reason.message)
+window.onunhandledrejection=e=>{
+ tell(e.reason.message)
+ if(!D)$('page').innerHTML='<h1>Dados indisponíveis</h1><button class="cta" onclick="go()">Tentar novamente</button>'
+}
 const client=id=>esc(D.clients.find(x=>x.id===id)?.name),prod=id=>esc(D.items.find(x=>x.id===id)?.title)
 const button=(s,fn)=>'<button class="minor" type="button" onclick="'+fn+'">'+s+'</button>'
 const toggle=$('adminToggle')
@@ -22,7 +35,7 @@ document.addEventListener('keydown',e=>{
 })
 matchMedia('(max-width:1100px)').addEventListener('change',()=>menu(false))
 function table(titles,rows){
- if(!rows.length)return '<div class="table"><p style="padding:20px">Sem registros.</p></div>'
+ if(!rows.length)return '<p class="empty">Nenhum registro nesta seleção.</p>'
  const labels=titles.split('|').map(t=>t||'Ações')
  const head=labels.map(t=>'<th scope="col">'+t+'</th>').join('')
  const body=rows.map(row=>'<tr>'+row.map((c,i)=>'<td data-title="'+labels[i]+'"><div class="value">'+c+'</div></td>').join('')+'</tr>').join('')
@@ -34,17 +47,30 @@ const price=(k,t,n,opt=false)=>inp(k,t+' (R$)',n==null?'':(n/100).toFixed(2),'nu
 const select=(k,t,opts,v)=>'<label>'+t+'<select required name="'+k+'">'+opts.map(a=>{const [key,label]=Array.isArray(a)?a:[a,a];return '<option value="'+esc(key)+'" '+(key===v?'selected':'')+'>'+esc(label)+'</option>'}).join('')+'</select></label>'
 const users=(v)=>select('user','Cliente',[['','Selecione'],...D.clients.filter(x=>!v||x.id===v).map(x=>[x.id,x.name+' • '+x.email])],v)
 const form=(path,body,label='Salvar',id='')=>'<form data-path="'+path+'" data-id="'+id+'">'+body+'<button class="cta">'+label+'</button></form>'
+let generation=0
 async function go(t=tab,id=''){
  const changed=tab!==t||selected!==id
- tab=t;selected=id
+ const page=$('page')
+ const version=++generation
+ page.setAttribute('aria-busy','true')
+ try{
  const session=await req('/api/start')
 
  if(session.me?.role!=='admin')return location.reload()
- D=await req('/admin/data')
+ const result=await req('/admin/data')
+ if(version!==generation)return
+ D=result;tab=t;selected=id
  $('adminNav').innerHTML=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
+ document.title=names[t]+' | INSPECAR'
  $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'
+ for(const [i,key] of Object.keys(names).entries()){
+  const link=$('adminNav').children[i]
+  link.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[key]+'"/></svg>')
+  if(key===tab)link.setAttribute('aria-current','page')
+ }
  render()
  if(changed){window.scrollTo({top:0,behavior:'instant'});$('page').querySelector('h1').tabIndex=-1;$('page').querySelector('h1').focus({preventScroll:true})}
+ }finally{if(version===generation)page.removeAttribute('aria-busy')}
 }
 async function logout(){await req('/api/out',{});location.replace('/')}
 function sum(list){return br(list.reduce((s,x)=>s+x.value,0))}
@@ -55,7 +81,7 @@ async function verify(id){await req('/api/check',{id});await go(tab,selected)}
 function render(){
  const v=$('view'),paid=D.orders.filter(o=>o.paid),vis=D.visits.filter(x=>x.status!=='Agendada')
  if(tab==='main'){
- v.innerHTML=metrics([['Recebido no mês',sum(paid.filter(o=>date(o.paid).slice(3)===date(Date.now()).slice(3)))],['Clientes',D.clients.length],['Vistorias realizadas',vis.length],['Buscas ativas',D.cases.filter(x=>!['Entregue','Cancelada'].includes(x.step)).length]])+'<h2>Últimas cobranças</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
+ v.innerHTML='<div class="shortcuts">'+button('Nova vistoria',"go('visits')")+button('Cadastrar veículo',"go('listings')")+button('Nova busca',"go('cases')")+'</div>'+metrics([['Recebido no mês',sum(paid.filter(o=>date(o.paid).slice(3)===date(Date.now()).slice(3)))],['Clientes',D.clients.length],['Vistorias realizadas',vis.length],['Buscas ativas',D.cases.filter(x=>!['Entregue','Cancelada'].includes(x.step)).length]])+'<h2>Últimas cobranças</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
  }
  if(tab==='orders'){
  v.innerHTML='<form id="period">'+inp('from','De',today().slice(0,8)+'01','date')+inp('to','Até',today(),'date')+'<button class="cta">Filtrar</button></form><p>Recebimentos brutos pela data de confirmação. Pendências pela data de criação. Sem deduzir taxas ou estornos.</p><div id="ledger"></div>'
@@ -68,7 +94,7 @@ function render(){
  v.innerHTML='<div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
  form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da INSPECAR</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
  if(x.id){
- v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img style="width:100%;height:135px;object-fit:cover" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
+ v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img loading="lazy" alt="Foto do veículo" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
  }
  v.innerHTML+='<h2>Estoque</h2>'+table('Veículo|Ano|Preço|Situação|Fotos|',D.listings.map(c=>[esc(c.name),c.year,br(c.price),c.status,c.photos.length,button('Editar',"go('listings','"+c.id+"')")]))
  return
@@ -108,9 +134,16 @@ function fileList(id){return D.files.filter(x=>x.parent===id).map(x=>'<a class="
 function upload(id,type){return form('/admin/upload',inp('title',type==='lesson'?'Nome da aula':'Título do PDF')+'<label>Arquivo de até 1 GB<input required name="file" type="file" accept="'+(type==='lesson'?'.pdf,.webm,.mp4':'.pdf')+'"></label><input type="hidden" name="parent" value="'+id+'"><input type="hidden" name="type" value="'+type+'">','Enviar arquivo')}
 document.addEventListener('submit',async e=>{
  const f=e.target,path=f.dataset.path;if(!path)return;e.preventDefault()
+ if(path==='/admin/bill'&&!confirm('Gerar a cobrança para este cliente?'))return
+ if(path==='/admin/release'&&!confirm('Liberar o laudo para o cliente?'))return
  const data=Object.fromEntries(new FormData(f))
  if(f.dataset.id)data.id=f.dataset.id
- const b=f.querySelector('button');b.disabled=true;b.textContent='Processando…'
+ if(path==='/admin/listing'&&data.status==='Disponível'&&!confirm('Publicar este veículo na vitrine?'))return
+ const b=f.querySelector('button');b.disabled=true;b.textContent=data.file?'Enviando…':'Processando…'
+ const pending=document.createElement('progress')
+ pending.className='full'
+ pending.setAttribute('aria-label',b.textContent)
+ f.append(pending)
  try{
  for(const k of ['price','travel','budget'])if(k in data)data[k]=data[k]===''?null:Math.round(Number(data[k])*100)
  if(path==='/admin/listing'){data.km=Number(data.km);data.year=Number(data.year);data.checked=!!data.checked}
@@ -121,7 +154,7 @@ document.addEventListener('submit',async e=>{
  else result=await req(path,data)
  await go(tab,['/admin/case','/admin/visit','/admin/listing'].includes(path)?result.id:selected)
  tell(path==='/admin/bill'?'Cobrança disponível em Minha conta • Pagamentos.':'Salvo.')
- }catch(err){tell(err.message);b.disabled=false;b.textContent='Tentar novamente'}
+ }catch(err){tell(err.message);b.disabled=false;b.textContent='Tentar novamente'}finally{pending.remove()}
 })
 go()
 
