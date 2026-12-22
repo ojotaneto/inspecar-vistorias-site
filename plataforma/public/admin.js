@@ -92,11 +92,11 @@ function render(){
  if(tab==='listings'){
  const x=D.listings.find(c=>c.id===selected)||{}
  v.innerHTML='<div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
- form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da INSPECAR</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
+ form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado','Pausado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da INSPECAR</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
  if(x.id){
  v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img loading="lazy" alt="Foto do veículo" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
  }
- v.innerHTML+='<h2>Estoque</h2>'+table('Veículo|Ano|Preço|Situação|Fotos|',D.listings.map(c=>[esc(c.name),c.year,br(c.price),c.status,c.photos.length,button('Editar',"go('listings','"+c.id+"')")]))
+ v.innerHTML+='<h2>Estoque</h2>'+table('Veículo|Ano|Preço|Situação|Fotos|',D.listings.map(c=>[esc(c.name),c.year,br(c.price),c.status,c.photos.length,listingActions(c)]))
  return
  }
  if(tab==='clients'){
@@ -164,3 +164,20 @@ async function removePhoto(id,photo){
 }
 
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+
+function listingActions(c){
+ const action=(label,key)=>button(label,"listingAction('"+c.id+"','"+key+"')")
+ return '<div style="display:flex;flex-wrap:wrap;gap:6px">'+button('Editar',"go('listings','"+c.id+"')")+
+ (['Pausado','Vendido','Arquivado','Rascunho'].includes(c.status)?action('Reativar','resume'):action('Pausar','pause'))+
+ (c.status==='Vendido'?'':action('Marcar como vendido','sold'))+action('Deletar anúncio','delete')+'</div>'
+}
+let listingBusy=false
+async function listingAction(id,action){
+ if(listingBusy)return
+ const c=D.listings.find(x=>x.id===id)
+ if(!c)return
+ if(!confirm(({pause:'Pausar anúncio?',resume:'Reativar anúncio?',sold:'Marcar como vendido?',delete:'Excluir definitivamente o anúncio e todas as fotos?'})[action]+'\n'+c.name))return
+ listingBusy=true
+ try{await req('/admin/listing/action',{id,action});await go('listings',action==='delete'&&selected===id?'':selected);tell('Anúncio atualizado.')}
+ catch(e){tell(e.message)}finally{listingBusy=false}
+}
