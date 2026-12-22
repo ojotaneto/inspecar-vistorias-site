@@ -91,7 +91,7 @@ function render(){
  }
  if(tab==='listings'){
  const x=D.listings.find(c=>c.id===selected)||{}
- v.innerHTML='<div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
+ v.innerHTML='<div class="sheet"><div class="line"><div><h2>Loja de carros</h2><p id="storeStatus">'+(D.storeEnabled?'Ativada — visível no site.':'Desativada — oculta no site.')+'</p></div><button class="minor" type="button" id="storeToggle" onclick="toggleStore()">'+(D.storeEnabled?'Desativar loja de carros':'Ativar loja de carros')+'</button></div><p>O estoque e as fotos ficam salvos, mesmo com a loja desativada.</p></div><div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
  form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado','Pausado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da INSPECAR</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
  if(x.id){
  v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img loading="lazy" alt="Foto do veículo" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
@@ -180,4 +180,16 @@ async function listingAction(id,action){
  listingBusy=true
  try{await req('/admin/listing/action',{id,action});await go('listings',action==='delete'&&selected===id?'':selected);tell('Anúncio atualizado.')}
  catch(e){tell(e.message)}finally{listingBusy=false}
+}
+
+async function toggleStore(){
+ const control=$('storeToggle')
+ if(!control||control.disabled)return
+ const enabled=!D.storeEnabled
+ control.disabled=true
+ try{
+  await req('/admin/store',{enabled})
+  await go('listings',selected)
+  tell(enabled?'Loja ativada.':'Loja desativada.')
+ }catch(e){tell(e.message)}finally{control.disabled=false}
 }
