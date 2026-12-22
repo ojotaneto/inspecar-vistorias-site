@@ -231,9 +231,9 @@ const server=http.createServer(async(q,r)=>{
  }
  return r.end(data)
  }
- const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
+ const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado','Vendido')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
  if(path.startsWith('/foto/')&&!post){
- const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado')))",path.slice(6),Number(owner))
+ const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado','Vendido')))",path.slice(6),Number(owner))
  check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(pic.bytes)
  }
  if(path==='/api/listings'&&!post)return send(listCars(false))
@@ -275,13 +275,28 @@ const server=http.createServer(async(q,r)=>{
  check(post,'Rota inexistente',404)
  const b=await read(q)
  if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Fale com Neto pelo WhatsApp.',503)
+ if(path==='/admin/listing/action'){
+ const id=txt(b.id), listing=one('SELECT * FROM listings WHERE id=?',id)
+ check(listing,'Anúncio inexistente',404)
+ check(['pause','resume','sold','delete'].includes(b.action),'Ação inválida')
+ if(b.action==='delete'){
+ db.exec('BEGIN IMMEDIATE')
+ try{run('DELETE FROM photos WHERE listing=?',id);run('DELETE FROM listings WHERE id=?',id);db.exec('COMMIT')}
+ catch(e){db.exec('ROLLBACK');throw e}
+ }else{
+ const status={pause:'Pausado',resume:'Disponível',sold:'Vendido'}[b.action]
+ check(status==='Pausado'||listing.checked===1,'Confirme a vistoria antes de publicar.')
+ run('UPDATE listings SET status=?,updated=? WHERE id=?',status,Date.now(),id)
+ }
+ return send({id})
+ }
  if(path==='/admin/listing/remove-photo'){
  run('DELETE FROM photos WHERE id=? AND listing=?',txt(b.photo),txt(b.id));return send({})
  }
  if(path==='/admin/listing'){
  const id=b.id||uid()
  check(!b.id||one('SELECT id FROM listings WHERE id=?',id),'Anúncio inexistente')
- check(['Rascunho','Disponível','Reservado','Vendido','Arquivado'].includes(b.status))
+ check(['Rascunho','Disponível','Reservado','Vendido','Arquivado','Pausado'].includes(b.status))
  check(['Sedã','SUV','Hatch','Picape','Outro'].includes(b.category))
  check(Number.isInteger(b.year)&&b.year>=1900&&b.year<=new Date().getFullYear()+1&&Number.isInteger(b.km)&&b.km>=0&&b.km<10000000&&money(b.price)>0)
  check(!['Disponível','Reservado'].includes(b.status)||b.checked===true,'Confirme a vistoria antes de publicar.')
