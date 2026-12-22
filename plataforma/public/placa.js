@@ -37,10 +37,23 @@ const panel=el('panel'), content=el('content');
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const clean=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const wa=(msg,label='Falar com Neto')=>'<a class="cta" target="_blank" rel="noopener noreferrer" href="https://wa.me/5581920085098?text='+encodeURIComponent(msg)+'">'+label+'</a>';
-el('hamb').onclick=()=>el('hamb').setAttribute('aria-expanded',el('links').classList.toggle('expanded'));
-el('links').onclick=()=>{el('links').classList.remove('expanded');el('hamb').setAttribute('aria-expanded','false')};
+function setMenu(open){
+ el('links').classList.toggle('expanded',open)
+ el('hamb').setAttribute('aria-expanded',String(open))
+ el('hamb').textContent=open?'×':'☰'
+}
+el('hamb').onclick=()=>setMenu(!el('links').classList.contains('expanded'))
+document.addEventListener('click',e=>{if(!e.target.closest('#hamb'))setMenu(false)})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&el('links').classList.contains('expanded')){setMenu(false);el('hamb').focus()}
+})
+matchMedia('(max-width:960px)').addEventListener('change',()=>setMenu(false))
 el('close').onclick=()=>panel.close();
-panel.addEventListener('click',e=>{if(e.target===panel&&e.clientX<panel.getBoundingClientRect().left)panel.close()});
+panel.addEventListener('click',e=>{
+ if(e.target!==panel)return
+ const rect=panel.getBoundingClientRect()
+ if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)panel.close()
+})
 function showPanel(title,body,back=null){
  el('social').hidden=true;
  el('back').hidden=!back;el('back').onclick=back;
@@ -51,13 +64,13 @@ function showPanel(title,body,back=null){
 }
 let cars=[]
 function market(filter='Todos'){
- el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img style="aspect-ratio:1.5;height:auto;object-fit:cover" src="/foto/'+c.cover+'" alt="">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||'<p style="grid-column:1/-1">Nenhum veículo disponível nesta seleção. <a href="#carhunter">Peça uma busca ao CarHunter</a></p>'
+ el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img alt="" loading="lazy" style="aspect-ratio:1.5;height:auto;object-fit:cover" src="/foto/'+c.cover+'" alt="">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||'<p style="grid-column:1/-1">Nenhum veículo disponível nesta seleção. <a href="#carhunter">Peça uma busca ao CarHunter</a></p>'
  for(let b of el('filters').children)b.setAttribute('aria-pressed',b.textContent===filter)
 }
 el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
 function car(i){
  const c=cars[i]
- showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+c.photos.map(id=>'<img style="height:auto;border-radius:10px" src="/foto/'+id+'" alt="Foto do veículo">').join('')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8)))
+ showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+c.photos.map(id=>'<img loading="lazy" style="height:auto;border-radius:10px" src="/foto/'+id+'" alt="Foto do veículo">').join('')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8)))
 }
 const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Falar com Neto'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
@@ -98,7 +111,7 @@ async function googleButton(after){
  }catch{box.textContent='Google indisponível. Recarregue a página para tentar de novo.'}
 }
 function auth(after,register=false){
- showPanel(register?'Criar conta':'Entrar na INSPECAR',(cfg?.google?'<div id="googleButton" style="display:grid;justify-items:center;margin:16px 0" role="status">Carregando Google…</div><p style="text-align:center">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required name="email"></label><label>Senha<input type="password" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
+ showPanel(register?'Criar conta':'Entrar na INSPECAR',(cfg?.google?'<div id="googleButton" style="display:grid;justify-items:center;margin:16px 0" role="status">Carregando Google…</div><p style="text-align:center">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required autocomplete="email" name="email"></label><label>Senha<input type="password" autocomplete="'+(register?'new-password':'current-password')+'" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
  if(cfg?.google)googleButton(after)
  el('switch').onclick=()=>auth(after,!register)
  el('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('auth',{...Object.fromEntries(new FormData(e.target)),register});await setup();after()}catch(err){el('warning').textContent=err.message}}
@@ -148,7 +161,7 @@ async function product(id){
  profile=await api('me')
  const i=cfg.items.find(x=>x.id===id),files=profile.files.filter(f=>f.parent===id)
  let body=''
- if(profile.available.includes(id))body=files.map(f=>'<div class="sheet"><b>'+clean(f.title)+'</b>'+(f.mime.startsWith('video')?'<video controls preload="metadata" style="width:100%;display:block;margin-top:15px" src="/file/'+f.id+'"></video>':'<a class="contact" href="/file/'+f.id+'" target="_blank">Abrir PDF</a>')+'</div>').join('')||empty
+ if(profile.available.includes(id))body=files.map(f=>'<div class="sheet"><b>'+clean(f.title)+'</b>'+(f.mime.startsWith('video')?'<video playsinline controls preload="metadata" style="width:100%;display:block;margin-top:15px" src="/file/'+f.id+'"></video>':'<a class="contact" href="/file/'+f.id+'" target="_blank">Abrir PDF</a>')+'</div>').join('')||empty
  else if(i.ready&&i.price>0&&!cfg.catalog)body='<p>'+realPrice(i.price)+' • Acesso após o pagamento</p><button id="buyNow" class="cta">Gerar Pix</button>'
  else body='<p>Conteúdo indisponível para compra.</p>'
  showPanel(i.title,body,()=>account())

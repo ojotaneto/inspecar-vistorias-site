@@ -13,27 +13,43 @@ async function req(url,data,file){
 window.onunhandledrejection=e=>tell(e.reason.message)
 const client=id=>esc(D.clients.find(x=>x.id===id)?.name),prod=id=>esc(D.items.find(x=>x.id===id)?.title)
 const button=(s,fn)=>'<button class="minor" type="button" onclick="'+fn+'">'+s+'</button>'
-const table=(titles,rows)=>'<div class="table"><table><thead><tr>'+titles.split('|').map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(!rows.length?'<p style="padding:20px">Sem registros.</p>':'')+'</div>'
+const toggle=$('adminToggle')
+const menu=open=>toggle.setAttribute('aria-expanded',String(open))
+toggle.onclick=()=>menu(toggle.getAttribute('aria-expanded')!=='true')
+document.addEventListener('click',e=>{if(!e.target.closest('#adminToggle'))menu(false)})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&toggle.getAttribute('aria-expanded')==='true'){menu(false);toggle.focus()}
+})
+matchMedia('(max-width:1100px)').addEventListener('change',()=>menu(false))
+function table(titles,rows){
+ if(!rows.length)return '<div class="table"><p style="padding:20px">Sem registros.</p></div>'
+ const labels=titles.split('|').map(t=>t||'Ações')
+ const head=labels.map(t=>'<th scope="col">'+t+'</th>').join('')
+ const body=rows.map(row=>'<tr>'+row.map((c,i)=>'<td data-title="'+labels[i]+'"><div class="value">'+c+'</div></td>').join('')+'</tr>').join('')
+ return '<div class="table"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>'
+}
 const metrics=items=>'<div class="metrics">'+items.map(([t,v])=>'<div class="metric"><div class="muted">'+t+'</div><b>'+v+'</b></div>').join('')+'</div>'
-const inp=(k,t,v='',type='text',attr='required')=>'<label>'+t+'<input name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+attr+'></label>'
+const inp=(k,t,v='',type='text',attr='required')=>'<label>'+t+'<input name="'+k+'" type="'+type+'" '+(type==='number'?'inputmode="'+(['year','km'].includes(k)?'numeric':'decimal')+'" ':'')+'value="'+esc(v)+'" '+attr+'></label>'
 const price=(k,t,n,opt=false)=>inp(k,t+' (R$)',n==null?'':(n/100).toFixed(2),'number','min="0" step=".01" '+(opt?'':'required'))
 const select=(k,t,opts,v)=>'<label>'+t+'<select required name="'+k+'">'+opts.map(a=>{const [key,label]=Array.isArray(a)?a:[a,a];return '<option value="'+esc(key)+'" '+(key===v?'selected':'')+'>'+esc(label)+'</option>'}).join('')+'</select></label>'
 const users=(v)=>select('user','Cliente',[['','Selecione'],...D.clients.filter(x=>!v||x.id===v).map(x=>[x.id,x.name+' • '+x.email])],v)
 const form=(path,body,label='Salvar',id='')=>'<form data-path="'+path+'" data-id="'+id+'">'+body+'<button class="cta">'+label+'</button></form>'
 async function go(t=tab,id=''){
+ const changed=tab!==t||selected!==id
  tab=t;selected=id
  const session=await req('/api/start')
- $('side').innerHTML='<a class="logo" href="/">INSPE<span>CAR</span></a>'
+
  if(session.me?.role!=='admin')return location.reload()
  D=await req('/admin/data')
- $('side').innerHTML+=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
+ $('adminNav').innerHTML=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
  $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'
  render()
+ if(changed){window.scrollTo({top:0,behavior:'instant'});$('page').querySelector('h1').tabIndex=-1;$('page').querySelector('h1').focus({preventScroll:true})}
 }
 async function logout(){await req('/api/out',{});location.replace('/')}
 function sum(list){return br(list.reduce((s,x)=>s+x.value,0))}
 function orderTable(rows){
- return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),client(o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.paid?'—':button('Verificar',"verify('"+o.id+"')")]))
+ return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),client(o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.paid?'<span class="blankAction">—</span>':button('Verificar',"verify('"+o.id+"')")]))
 }
 async function verify(id){await req('/api/check',{id});await go(tab,selected)}
 function render(){
@@ -58,7 +74,7 @@ function render(){
  return
  }
  if(tab==='clients'){
- v.innerHTML='<input id="search" placeholder="Buscar por nome ou e-mail"><div id="list"></div>'
+ v.innerHTML='<input id="search" type="search" aria-label="Buscar cliente" placeholder="Buscar por nome ou e-mail"><div id="list"></div>'
  $('search').oninput=()=>{$('list').innerHTML=table('Cliente|E-mail|Cadastro|Vistorias|Total pago',D.clients.filter(x=>(x.name+x.email).toLowerCase().includes($('search').value.toLowerCase())).map(x=>[esc(x.name),esc(x.email),date(x.created),vis.filter(z=>z.user===x.id).length,sum(paid.filter(o=>o.user===x.id))]))};$('search').oninput();return
  }
  if(tab==='prices'||tab==='library'){

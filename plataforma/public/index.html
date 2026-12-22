@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101112"><meta name="description" content="Neto busca e vistoria carros em Recife e região. Conheça o CarHunter com vistorias ilimitadas na busca contratada, consulte uma placa ou agende uma vistoria."><title>INSPECAR | Compra, venda e vistoria de carros em Recife</title><link rel="stylesheet" href="style.css"></head>
-<body id="inicio"><div id="mode" hidden>Ambiente de teste • Consultas e pagamentos simulados</div><header><div class="wrap bar"><a class="logo" href="#inicio" aria-label="Inspecar, início">INSPE<span>CAR</span></a><nav id="links"><a href="#carhunter">CarHunter</a><a href="#vitrine">Carros à venda</a><a href="#servicos">Vistorias</a><a href="#consulta">Consultar placa</a><a href="#academia">Cursos</a></nav>
+<body id="inicio"><div id="mode" hidden>Ambiente de teste • Consultas e pagamentos simulados</div><header><div class="wrap bar"><a class="logo" href="#inicio" aria-label="Inspecar, início">INSPE<span>CAR</span></a><nav id="links"><a href="#carhunter">CarHunter</a><a href="#vitrine">Carros à venda</a><a href="#servicos">Vistorias</a><a href="#consulta">Consultar placa</a><a href="#academia">Cursos</a><a class="compact-link" href="#reserva">Como agendar</a><a class="compact-link" href="#duvidas">Dúvidas frequentes</a></nav>
 <div class="controls"><button class="access" onclick="account()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg><b id="who">Minha conta</b></button><button id="hamb" aria-label="Menu" aria-expanded="false" aria-controls="links">☰</button></div></div></header>
 <main>
 <div class="cover"><div class="wrap runway">
@@ -31,8 +31,8 @@
 <p>Se eu encontrar um problema, explico o que vi. Você decide se quer seguir com o carro ou se a gente continua procurando.</p>
 <p class="example"><strong>Quanto isso pode economizar?</strong> Duas vistorias mecânicas avulsas custam R$ @@sum@@, sem deslocamento. O CarHunter custa R$ @@busca@@ pela busca, com vistorias completas e ilimitadas.</p></div>
 <div class="brief"><h3>Que carro você procura?</h3><p>Se quiser, preencha os detalhes para começar a conversa no WhatsApp.</p>
-<label for="model">Modelo ou tipo de carro</label><input id="model" maxlength="100" placeholder="Ex. Corolla XEi ou sedã automático">
-<label for="budget">Quanto pretende gastar?</label><input id="budget" maxlength="50" placeholder="Ex. até R$ 100 mil">
+<label for="model">Modelo ou tipo de carro</label><input id="model" enterkeyhint="next" maxlength="100" placeholder="Ex. Corolla XEi ou sedã automático">
+<label for="budget">Quanto pretende gastar?</label><input id="budget" enterkeyhint="done" maxlength="50" placeholder="Ex. até R$ 100 mil">
 <a class="cta" id="huntLink" href="https://wa.me/5581920085098?text=Ol%C3%A1%2C%20Neto%21%20Quero%20contratar%20o%20CarHunter.%20Podemos%20conversar%20sobre%20o%20carro%20que%20estou%20procurando%3F" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21l1.4-5a9.5 9.5 0 1 1 3.7 3.7Z"/><path stroke="none" fill="currentColor" d="M8 6.6q-2.5 1.6-.2 5.2t6.7 5q3 .4 3.2-2.5l-3.1-1.6-1.3 1.5q-2.6-1.1-3.6-3.5l1.1-1.4-1.4-2.9Z"/></svg>Falar com Neto no WhatsApp</a></div>
 </div></section>
 <section id="consulta"><div class="wrap checker">
@@ -41,7 +41,7 @@
 <a class="compare" href="#servicos">Comparar vistorias</a></div>
 <div class="platebox"><form id="check" novalidate>
 <label for="placa">Placa do veículo</label>
-<div class="plateinputs"><input id="placa" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC1D23" maxlength="9" aria-describedby="guide status"><button type="submit" class="cta">Consultar aqui</button></div>
+<div class="plateinputs"><input id="placa" enterkeyhint="go" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC1D23" maxlength="9" aria-describedby="guide status"><button type="submit" class="cta">Consultar aqui</button></div>
 <p id="status" role="status" aria-live="polite"></p>
 <small id="guide">Pague por Pix e veja o resultado aqui na sua conta.</small></form>
 <div class="alternatives"><a href="https://wa.me/5581920085098?text=Ol%C3%A1%2C%20Neto%21%20Quero%20consultar%20o%20hist%C3%B3rico%20de%20um%20ve%C3%ADculo%20pela%20placa." target="_blank" rel="noopener noreferrer" id="assist">Pedir pelo WhatsApp</a></div></div></div></section>
