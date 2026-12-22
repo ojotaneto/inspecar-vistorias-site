@@ -3,20 +3,57 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {randomUUID,generateKeyPairSync,sign} from 'node:crypto'
 const dir=mkdtempSync(join(tmpdir(),'inspecar-')),pass=randomUUID(),base='http://127.0.0.1:3838'
-const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3838',ADMIN_PASSWORD:pass,MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']})
+const owner='owner@gmail.com',client='123-test.apps.googleusercontent.com'
+const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048})
+const jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'test'}
+const child=spawn(process.execPath,['--import','./deploy/mock-google.mjs','server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3838',ADMIN_GOOGLE_EMAIL:owner,GOOGLE_CLIENT_ID:client,TEST_PUBLIC_KEY:JSON.stringify(jwk),MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']})
 const session=()=>{let cookie='';return async(path,data,status=200,headers={})=>{
- const r=await fetch(base+path,{method:data?'POST':'GET',body:data?(Buffer.isBuffer(data)?data:JSON.stringify(data)):undefined,headers:{Cookie:cookie,Origin:base,...headers}})
+ const r=await fetch(base+path,{redirect:'manual',method:data?'POST':'GET',body:data?(Buffer.isBuffer(data)?data:JSON.stringify(data)):undefined,headers:{Cookie:cookie,Origin:base,...headers}})
  cookie=r.headers.get('set-cookie')?.split(';')[0]||cookie
  const t=await r.text()
- assert.equal(r.status,status,path+' '+t.slice(0,140));return r.headers.get('content-type').includes('json')?JSON.parse(t):t
+ assert.equal(r.status,status,path+' '+t.slice(0,140));return r.headers.get('content-type')?.includes('json')?JSON.parse(t):t
 }}
 const a=session(),c=session(),x=session()
 try{
  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('startup')),6000);child.stdout.on('data',b=>{if(String(b).includes(base)){clearTimeout(timer);resolve()}})})
  await c('/admin/data',null,401)
- await a('/api/auth',{email:'admin@inspecar.local',password:pass})
+ await c('/admin.js',null,401)
+ for(const path of ['/admin','/admin/','/admin.html']){
+  const res=await fetch(base+path,{redirect:'manual'})
+  assert.equal(res.status,303);assert.equal(res.headers.get('location'),'/')
+ }
+ await a('/api/auth',{email:'admin@inspecar.local',password:pass},403)
+ await a('/api/auth',{email:owner,password:pass,register:true,name:'Fake'},403)
+ const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
+ async function token(req,extra={}){
+  const {nonce}=await req('/api/google/start',{})
+  const now=Math.floor(Date.now()/1000)
+  const data=encode({alg:'RS256',kid:'test'})+'.'+encode({sub:'123',iss:'https://accounts.google.com',email:owner,email_verified:true,nonce,iat:now,exp:now+300,aud:client,...extra})
+  return data+'.'+sign('RSA-SHA256',Buffer.from(data),privateKey).toString('base64url')
+ }
+ for(const extra of [{aud:'other'},{email_verified:false},{exp:1},{nonce:'incorrect'},{iss:'other'},{azp:'other'}])
+  await a('/api/google',{credential:await token(a,extra)},401)
+ await a('/api/google',{credential:(await token(a))+'bad'},401)
+ const other=session()
+ const used=await token(other,{email:'other@gmail.com',sub:'321'})
+ assert.equal((await other('/api/google',{credential:used,role:'admin',email:owner})).role,'client')
+ await other('/api/google',{credential:used},401)
+ await other('/admin',null,303)
+ await other('/admin/data',null,403)
+ await other('/admin/upload',{},403)
+ await other('/admin.js',null,403)
+ await other('/admin/item',{},403)
+ assert.equal((await a('/api/google',{credential:await token(a)})).role,'admin')
+ await a('/admin')
+ await a('/admin.js')
+ const stranger=session()
+ await stranger('/api/google',{credential:await token(stranger,{sub:'222'})},403)
+ await a('/api/out',{})
+ await a('/admin/data',null,401)
+ await a('/api/google',{credential:await token(a)})
+ console.log('OK • Google simulado, conta exclusiva, assinatura, nonce, expiração, senha antiga, rotas e logout')
  for(const [req,email] of [[c,'a@example.org'],[x,'b@example.org']])await req('/api/auth',{register:true,email,name:'Teste',password:pass})
  await c('/admin/data',null,403)
  const listing={name:'Corolla',km:34000,year:2023,price:12300000,category:'Sedã',city:'Recife',description:'Avaliado',status:'Rascunho',checked:false}

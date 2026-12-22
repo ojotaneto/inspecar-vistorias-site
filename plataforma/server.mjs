@@ -1,3 +1,4 @@
+import {identity} from './google.mjs'
 import http from 'node:http'
 import {spawn} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
@@ -10,7 +11,7 @@ process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 if(existsSync('.env')) process.loadEnvFile('.env')
 const env=process.env,live=env.MODE==='live',port=Number(env.PORT||3030),base=env.PUBLIC_ORIGIN||('http://127.0.0.1:'+port)
 const catalog=env.MODE==='catalog',secure=Boolean(env.PUBLIC_ORIGIN)
-if(secure&&(!/^https:\/\/[a-z0-9.-]+$/.test(base)||!['live','catalog'].includes(env.MODE)||!env.ADMIN_PASSWORD||!env.DATA_DIR)) throw Error('Configuração HTTPS incompleta. Use catalog ou live e defina ADMIN_PASSWORD e DATA_DIR.')
+if(secure&&(!/^https:\/\/[a-z0-9.-]+$/.test(base)||!['live','catalog'].includes(env.MODE)||!env.DATA_DIR)) throw Error('Configuração HTTPS incompleta. Use catalog ou live e defina DATA_DIR.')
 checkPort(port)
 function checkPort(port){if(!Number.isInteger(port)||port<1024||port>65535)throw Error('PORT inválida')}
 if(live&&(!env.WOOVI_APP_ID||!env.INSPEC_API_TOKEN))throw Error('Configure as duas chaves antes de ativar o modo real.')
@@ -33,12 +34,10 @@ const defaults=[
  ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',499,'ebook'],['app','App INSPEC',1990,'app']]
 for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
 const salt=()=>randomBytes(24).toString('hex'),hash=(p,s=salt())=>s+':'+scryptSync(p,s,64).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
-if(!one("SELECT id FROM users WHERE role='admin'")){
- const password=env.ADMIN_PASSWORD||randomBytes(15).toString('base64url')
- if(password.length<12)throw Error('ADMIN_PASSWORD deve ter 12 caracteres ou mais')
- run('INSERT INTO users VALUES(?,?,?,?,?,?)',uid(),'Neto','admin@inspecar.local',hash(password),'admin',Date.now())
- console.log('Primeiro acesso admin@inspecar.local | Senha: '+(env.ADMIN_PASSWORD?'a definida no .env':password)+'\nGuarde a senha. Ela só aparece na criação da base.')
-}
+const googleId=env.GOOGLE_CLIENT_ID||'',ownerEmail=(env.ADMIN_GOOGLE_EMAIL||'').toLowerCase()
+const challenges=new Map()
+db.exec('CREATE TABLE IF NOT EXISTS google_accounts(sub TEXT PRIMARY KEY,user TEXT UNIQUE NOT NULL REFERENCES users(id))')
+run("INSERT OR IGNORE INTO users VALUES(?,?,?,NULL,'admin',?)",uid(),'Neto','admin@inspecar.local',Date.now())
 const sessions=new Map(),limits=new Map()
 const check=(ok,msg='Dados inválidos',code=400)=>{if(!ok)throw Object.assign(Error(msg),{codeHTTP:code})}
 const txt=(v,n=200)=>{check(typeof v==='string'&&v.trim()&&v.length<=n);return v.trim()}
@@ -151,11 +150,72 @@ const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpe
 const server=http.createServer(async(q,r)=>{
  try{
  const send=data=>{r.setHeader('Content-Type','application/json');r.end(JSON.stringify(data))}
- r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Referrer-Policy','no-referrer')
+ r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Referrer-Policy','strict-origin-when-cross-origin')
  const url=new URL(q.url,base),path=url.pathname,post=q.method==='POST'
  check(q.headers.host===new URL(base).host&&(!post||q.headers.origin===base),'Origem inválida',403)
  check(post||q.method==='GET','Método inválido',405)
  if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1})
+ const cookie=name=>(q.headers.cookie||'').split(/;\s*/).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''
+ const sid=digest(cookie('inspec_session')),session=sessions.get(sid)
+ let me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
+ const owner=Boolean(me?.role==='admin'&&googleId&&ownerEmail&&session.googleSub&&session.email===ownerEmail&&
+   one('SELECT 1 FROM google_accounts WHERE sub=? AND user=?',session.googleSub,me.id))
+ if(me?.role==='admin'){
+  if(!owner)me=null
+  else me.email=ownerEmail
+ }
+ if(!owner){
+  if(!post&&['/admin','/admin/','/admin.html'].includes(path)){
+   r.writeHead(303,{Location:'/'});return r.end()
+  }
+  if(path==='/admin.js'||path==='/admin'||path.startsWith('/admin/'))check(false,'Acesso restrito',me?403:401)
+ }
+ if(!post&&path==='/admin/'){r.writeHead(303,{Location:'/admin'});return r.end()}
+ const flags='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
+ function login(row,googleSub=null,email=null){
+  const token=salt()
+  sessions.delete(sid)
+  sessions.set(digest(token),{id:row.id,googleSub,email,until:Date.now()+8*3600000})
+  r.setHeader('Set-Cookie','inspec_session='+token+flags+'; Max-Age=28800')
+  return send({role:row.role})
+ }
+ if(post&&(path==='/api/google/start'||path==='/api/google')){
+  check(googleId,'Login com Google ainda não configurado.',503)
+  limit('google:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),60,60000)
+  const challenge=digest(cookie('inspec_google'))
+  if(path==='/api/google/start'){
+   const token=salt(),nonce=salt()
+   challenges.delete(challenge)
+   challenges.set(digest(token),{nonce,until:Date.now()+600000})
+   r.setHeader('Set-Cookie','inspec_google='+token+flags+'; Max-Age=600')
+   return send({clientId:googleId,nonce})
+  }
+  const state=challenges.get(challenge)
+  challenges.delete(challenge)
+  check(state&&state.until>Date.now(),'Login expirado. Tente novamente.',401)
+  const body=await read(q)
+  const user=await identity(body.credential,googleId,state.nonce).catch(()=>null)
+  check(user,'Não foi possível confirmar sua conta Google.',401)
+  const isOwner=user.email===ownerEmail
+  let row=one('SELECT u.id,u.role,u.email FROM users u JOIN google_accounts g ON g.user=u.id WHERE g.sub=?',user.sub)
+  if(!row){
+   if(isOwner){
+    row=one("SELECT id,role FROM users WHERE email='admin@inspecar.local' AND role='admin'")
+    check(row&&!one('SELECT 1 FROM google_accounts WHERE user=?',row.id),'Conta administrativa indisponível.',403)
+   }else{
+    check(!one('SELECT id FROM users WHERE email=?',user.email),'Conta já cadastrada. Entre com sua senha.',409)
+    row={id:uid(),role:'client',email:user.email}
+   }
+   db.exec('BEGIN IMMEDIATE')
+   try{
+    if(!isOwner)run("INSERT INTO users VALUES(?,?,?,NULL,'client',?)",row.id,user.name,user.email,Date.now())
+    run('INSERT INTO google_accounts VALUES(?,?)',user.sub,row.id)
+    db.exec('COMMIT')
+   }catch(err){db.exec('ROLLBACK');throw err}
+  }
+  check(isOwner?row.role==='admin':row.role==='client'&&row.email===user.email,'Conta não autorizada.',403)
+  return login(row,user.sub,user.email)
+ }
  if(Object.hasOwn(assets,path)){
  const f=assets[path];r.setHeader('Content-Type',mimes[f.split('.').pop()])
  let data=readFileSync('./public/'+f)
@@ -165,31 +225,28 @@ const server=http.createServer(async(q,r)=>{
  }
  return r.end(data)
  }
- const sid=digest((q.headers.cookie||'').match(/(?:^|; )inspec_session=([a-f0-9]+)/)?.[1]||''),session=sessions.get(sid)
- const me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
- const owner=me?.role==='admin'&&me.email==='admin@inspecar.local'
  const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
  if(path.startsWith('/foto/')&&!post){
  const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado')))",path.slice(6),Number(owner))
  check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(pic.bytes)
  }
  if(path==='/api/listings'&&!post)return send(listCars(false))
- if(path==='/api/start')return send({me,live,catalog,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
+ if(path==='/api/start')return send({me,live,catalog,google:!!googleId,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
  if(post&&path==='/api/auth'){
  limit('auth:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),30,60000)
  const b=await read(q),email=txt(b.email).toLowerCase(),password=txt(b.password,128)
  check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&password.length>=8,'Use e-mail válido e senha de 8 caracteres ou mais')
+ check(email!==ownerEmail&&email!=='admin@inspecar.local','Use o login com Google.',403)
  let row=one('SELECT * FROM users WHERE email=?',email)
  if(b.register){check(!row,'E-mail já cadastrado');run('INSERT INTO users VALUES(?,?,?,?,?,?)',uid(),txt(b.name,90),email,hash(password),'client',Date.now());row=one('SELECT * FROM users WHERE email=?',email)}
- check(row&&timingSafeEqual(Buffer.from(row.hash),Buffer.from(hash(password,row.hash.split(':')[0]))),'E-mail ou senha inválidos',401)
- const token=salt();sessions.delete(sid);sessions.set(digest(token),{id:row.id,until:Date.now()+8*3600000})
- r.setHeader('Set-Cookie','inspec_session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800'+(secure?'; Secure':''))
- return send({role:row.role})
+ check(row?.role==='client'&&row.hash&&timingSafeEqual(Buffer.from(row.hash),Buffer.from(hash(password,row.hash.split(':')[0]))),'E-mail ou senha inválidos',401)
+ return login(row)
+
  }
  if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
  check(me,'Entre na sua conta',401)
  if(path.startsWith('/file/'))return serveFile(q,r,me,path.slice(6))
- const admin=me.role==='admin'
+ const admin=owner
  if(path.startsWith('/admin/'))check(admin,'Acesso restrito',403)
  if(path.startsWith('/admin/listing'))check(owner,'Somente o proprietário pode gerenciar a vitrine.',403)
  if(post&&path==='/admin/listing/photo'){
@@ -322,6 +379,7 @@ const server=http.createServer(async(q,r)=>{
 })
 db.exec('CREATE TABLE IF NOT EXISTS agreements(visit TEXT PRIMARY KEY,credit TEXT UNIQUE,price INTEGER,deposit INTEGER,travel INTEGER,proof TEXT,at INTEGER)')
 setInterval(()=>{const now=Date.now()
+ for(const [key,s] of challenges)if(s.until<=now)challenges.delete(key)
  for(const [key,s] of sessions)if(s.until<=now)sessions.delete(key)
  for(const [key,arr] of limits)if(arr.at(-1)<now-60000)limits.delete(key)
 },60000).unref()
@@ -329,5 +387,5 @@ server.requestTimeout=1800000
 server.listen(port,'127.0.0.1',()=>console.log(base+' • '+(live?'REAL':catalog?'CATÁLOGO':'TESTE')+' • Painel '+base+'/admin'))
 
 server.once('listening',()=>{
- if(process.platform==='win32'&&process.argv.includes('--open'))spawn('explorer.exe',[base+'/admin'],{stdio:'ignore'}).unref()
+ if(process.platform==='win32'&&process.argv.includes('--open'))spawn('explorer.exe',[base+'/'],{stdio:'ignore'}).unref()
 })

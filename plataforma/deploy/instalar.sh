@@ -21,12 +21,13 @@ PUBLIC_ORIGIN=https://vistoriasinspecar.com.br
 PORT=3491
 DATA_DIR=/var/lib/inspecar-web
 WOOVI_APP_ID=
-INSPEC_API_TOKEN=' > "$config/site.env"
- printf 'ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 20)" >> "$config/site.env")
+INSPEC_API_TOKEN=
+GOOGLE_CLIENT_ID=
+ADMIN_GOOGLE_EMAIL=' > "$config/site.env")
 fi
 release=$(mktemp -d "$root/releases/build-XXXXXXXX")
 chmod 755 "$release"
-install -m 644 server.mjs inspec.mjs package.json "$release/"
+install -m 644 server.mjs google.mjs inspec.mjs package.json "$release/"
 install -d -m 755 "$release/public"
 install -m 644 public/* "$release/public/"
 runuser -u inspecar-web -- "$nodebin" --check "$release/server.mjs"

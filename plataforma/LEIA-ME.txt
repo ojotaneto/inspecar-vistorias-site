@@ -3,13 +3,9 @@ INSPECAR | Plataforma local para Windows
 
 1. Extraia a pasta inteira. Instale o Node.js 24 LTS em https://nodejs.org/ se necessário.
 2. Abra INICIAR.cmd. Mantenha a janela aberta. Não é preciso instalar pacotes.
-3. No primeiro uso, copie a senha aleatória do terminal. Ela só aparece ao criar a base.
-   Administrador    admin@inspecar.local
-   Painel           http://127.0.0.1:3030/admin
-   Loja             http://127.0.0.1:3030/
-4. Abra a loja em janela anônima, clique em Minha conta e crie um cliente de teste.
-   Use janelas separadas para manter as duas sessões. O login é por e-mail e senha.
-   O botão Google fictício foi substituído. Não há integração Google ou importação de contas.
+3. Abra http://127.0.0.1:3030/ e escolha Minha conta.
+4. Para o painel, configure o login Google conforme README.md e use uma origem autorizada.
+   Não existe senha administrativa. Para testar como cliente, crie uma conta com e-mail e senha.
 5. Feche o terminal para parar. Os dados ficam na pasta dados. Com o servidor parado,
    copie a pasta inteira para backup. Não envie a pasta dados nem o .env para terceiros.
 
@@ -41,7 +37,7 @@ ROTEIRO DE TESTE
   Não há robô de pesquisa no Facebook Marketplace ou na OLX.
 • Faturamento — consulte por período. Valores brutos pagos, sem taxas ou estornos.
   O modo teste mantém números fictícios em uma base separada.
-• Veículos à venda — somente a conta admin@inspecar.local pode cadastrar e editar.
+• Veículos à venda — somente a conta Google do proprietário pode cadastrar e editar.
   Salve o rascunho, inclua fotos e marque a vistoria antes de publicar como Disponível.
   Reservado continua visível. Vendido e Arquivado saem da vitrine. O cliente não cadastra carros.
 • Para rodar a bateria de testes isolada, abra o terminal na pasta e use node test.mjs.

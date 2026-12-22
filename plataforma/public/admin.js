@@ -4,6 +4,7 @@ let D,tab='main',selected='',timer
 function tell(s){$('error').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('error').textContent='',6500)}
 async function req(url,data,file){
  const r=await fetch(url,data||file?{method:'POST',body:file||JSON.stringify(data)}:{})
+ if(r.status===401||r.status===403){location.replace('/');throw Error('Acesso restrito')}
  const j=await r.json();if(!r.ok)throw Error(j.error);return j
 }
 window.onunhandledrejection=e=>tell(e.reason.message)
@@ -20,15 +21,13 @@ async function go(t=tab,id=''){
  tab=t;selected=id
  const session=await req('/api/start')
  $('side').innerHTML='<a class="logo" href="/">INSPE<span>CAR</span></a>'
- if(session.me?.role!=='admin'){
- $('page').innerHTML='<div class="auth"><div class="label">INSPECAR</div><h1>Administração</h1>'+(session.me?'<button class="cta" onclick="logout()">Sair da conta de cliente</button>':form('/api/auth',inp('email','E-mail','admin@inspecar.local','email')+inp('password','Senha','','password'),'Entrar'))+'</div>';return
- }
+ if(session.me?.role!=='admin')return location.replace('/')
  D=await req('/admin/data')
  $('side').innerHTML+=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
  $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'
  render()
 }
-async function logout(){await req('/api/out',{});location.reload()}
+async function logout(){await req('/api/out',{});location.replace('/')}
 function sum(list){return br(list.reduce((s,x)=>s+x.value,0))}
 function orderTable(rows){
  return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),client(o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.paid?'—':button('Verificar',"verify('"+o.id+"')")]))
@@ -111,3 +110,5 @@ async function removePhoto(id,photo){
  if(!confirm('Remover esta foto da vitrine?'))return
  await req('/admin/listing/remove-photo',{id,photo});await go('listings',id)
 }
+
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})

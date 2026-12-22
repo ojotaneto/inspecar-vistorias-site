@@ -8,6 +8,6 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-echo Mantenha esta janela aberta. No primeiro acesso, guarde a senha gerada.
+echo Mantenha esta janela aberta.
 node server.mjs --open
 pause

@@ -68,8 +68,38 @@ async function api(path,b){
  return data
 }
 window.onunhandledrejection=e=>showPanel('Não foi possível concluir','<p>'+clean(e.reason.message)+'</p><button class="contact" onclick="location.reload()">Atualizar</button>')
+let googleReady,googleAfter
+async function googleButton(after){
+ const box=el('googleButton')
+ googleAfter=after
+ try{
+  if(!googleReady)googleReady=(async()=>{
+   const {clientId,nonce}=await api('google/start',{})
+   await new Promise((resolve,reject)=>{
+    const script=document.createElement('script')
+    script.src='https://accounts.google.com/gsi/client'
+    script.async=true
+    script.onload=resolve;script.onerror=reject
+    document.head.appendChild(script)
+   })
+   window.google.accounts.id.initialize({client_id:clientId,nonce,auto_select:false,ux_mode:'popup',callback:async({credential})=>{
+    try{
+     const result=await api('google',{credential})
+     if(result.role==='admin')return location.replace('/admin')
+     await setup()
+     await googleAfter()
+    }catch(e){showPanel('Acesso pelo Google','<p>'+clean(e.message)+'</p><button class="contact" onclick="location.reload()">Recarregar página</button>')}
+   }})
+  })()
+  await googleReady
+  if(!box.isConnected)return
+  box.textContent=''
+  window.google.accounts.id.renderButton(box,{theme:'filled_black',type:'standard',size:'large',text:'continue_with',locale:'pt-BR',width:Math.min(340,Math.floor(box.clientWidth))})
+ }catch{box.textContent='Google indisponível. Recarregue a página para tentar de novo.'}
+}
 function auth(after,register=false){
- showPanel(register?'Criar conta':'Entrar na INSPECAR','<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required name="email"></label><label>Senha<input type="password" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
+ showPanel(register?'Criar conta':'Entrar na INSPECAR',(cfg?.google?'<div id="googleButton" style="display:grid;justify-items:center;margin:16px 0" role="status">Carregando Google…</div><p style="text-align:center">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required name="email"></label><label>Senha<input type="password" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
+ if(cfg?.google)googleButton(after)
  el('switch').onclick=()=>auth(after,!register)
  el('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('auth',{...Object.fromEntries(new FormData(e.target)),register});await setup();after()}catch(err){el('warning').textContent=err.message}}
 }
@@ -124,9 +154,10 @@ async function product(id){
  showPanel(i.title,body,()=>account())
  if(el('buyNow'))el('buyNow').onclick=()=>buy(id,'')
 }
-function startPlate(p){
+async function startPlate(p){
+ if(!cfg)await setup()
  if(cfg?.catalog){window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! Quero consultar a placa '+p+'.'),'_blank','noopener,noreferrer');return}
- if(!cfg?.me)return auth(()=>startPlate(p))
+ if(!cfg.me)return auth(()=>startPlate(p))
  const i=cfg.items.find(x=>x.id==='placa')
  showPanel('Consultar '+p,'<p>Confirme a placa antes de gerar a cobrança de '+realPrice(i.price)+'. O resultado ficará em Minha conta.</p><button class="cta" id="buyNow">Gerar Pix</button>')
  el('buyNow').onclick=()=>buy(i.id,p)

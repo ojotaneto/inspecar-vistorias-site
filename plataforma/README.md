@@ -26,7 +26,15 @@ curl -fsS -H 'Host: vistoriasinspecar.com.br' http://127.0.0.1:3491/healthz
 sudo systemctl status inspecar-web --no-pager
 ```
 
-Não abra a porta 3491 na internet. Guarde a senha inicial de admin@inspecar.local em um gerenciador. Ela é gerada na instalação e fica no arquivo de ambiente do servidor. Nunca compartilhe esse arquivo. Alterar a variável depois da criação da base não redefine a conta.
+Mantenha a porta 3491 privada e proteja o arquivo de ambiente.
+
+## Entrar com Google
+
+Crie um cliente Web no Google Auth Platform. Cadastre https://vistoriasinspecar.com.br como origem JavaScript autorizada. O botão usa popup e recebe uma credencial no navegador. Não exige segredo de cliente nem URI de redirecionamento. Em modo de teste, inclua o proprietário nos usuários de teste. Para login público, configure a audiência externa e publique o aplicativo.
+
+Em /etc/inspecar-web/site.env, configure GOOGLE_CLIENT_ID e ADMIN_GOOGLE_EMAIL com o ID público e o único Gmail autorizado. Reinicie inspecar-web. O painel permanece fechado sem essas variáveis. Acesse a página inicial e escolha Minha conta e Continuar com o Google. O primeiro acesso verificado do proprietário vincula o identificador Google permanente ao registro administrativo. Esse vínculo impede trocar de administrador apenas alterando o e-mail na configuração. Não há senha administrativa. Contas locais de clientes permanecem separadas e não são mescladas por e-mail.
+
+Execute node test.mjs e node deploy/test-origin.mjs para os testes isolados. As chaves temporárias de teste existem somente nos processos de teste.
 
 ## Domínio e HTTPS
 

@@ -7,8 +7,8 @@ const src=dirname(fileURLToPath(import.meta.url)),repo='ojotaneto/inspecar-visto
 if(!['main','migracao/hostinger-vps'].includes(base))throw Error('Base não reconhecida')
 const cwd=mkdtempSync(join(tmpdir(),'inspecar-git-')),branch='atualizacao/inspecar-'+Date.now()
 const git=(...args)=>exec('git',args,{cwd,stdio:'inherit'})
-const files=['README.md','LEIA-ME.txt','INICIAR.cmd','.env.example','.gitignore','server.mjs','inspec.mjs','test.mjs','package.json','enviar-github.mjs','deploy/instalar.sh','deploy/nginx.sh','deploy/verificar.sh','deploy/test-origin.mjs','public/admin.html','public/admin.js','public/carros.webp','public/index.html','public/neto.jpg','public/placa.js','public/politica-de-privacidade.html','public/style.css']
-if(readFileSync(join(src,'.env.example'),'utf8').split(/\r?\n/).some(x=>/^\s*(WOOVI_APP_ID|INSPEC_API_TOKEN|ADMIN_PASSWORD)\s*=\s*\S/.test(x)))throw Error('Remova segredos de .env.example')
+const files=['README.md','LEIA-ME.txt','INICIAR.cmd','.env.example','.gitignore','server.mjs','inspec.mjs','google.mjs','deploy/mock-google.mjs','test.mjs','package.json','enviar-github.mjs','deploy/instalar.sh','deploy/nginx.sh','deploy/verificar.sh','deploy/test-origin.mjs','public/admin.html','public/admin.js','public/carros.webp','public/index.html','public/neto.jpg','public/placa.js','public/politica-de-privacidade.html','public/style.css']
+if(readFileSync(join(src,'.env.example'),'utf8').split(/\r?\n/).some(x=>/^\s*(WOOVI_APP_ID|INSPEC_API_TOKEN|ADMIN_PASSWORD|ADMIN_GOOGLE_EMAIL|GOOGLE_CLIENT_ID)\s*=\s*\S/.test(x)))throw Error('Remova segredos de .env.example')
 git('clone','--single-branch','--branch',base,'https://github.com/'+repo+'.git','.')
 git('switch','-c',branch)
 for(const f of files){
