@@ -4,7 +4,10 @@ let D,tab='main',selected='',timer
 function tell(s){$('error').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('error').textContent='',6500)}
 async function req(url,data,file){
  const r=await fetch(url,data||file?{method:'POST',body:file||JSON.stringify(data)}:{})
- if(r.status===401||r.status===403){location.replace('/');throw Error('Acesso restrito')}
+ if(r.status===401||r.status===403||r.status===404){
+  const current=await (await fetch('/api/start')).json()
+  if(current.me?.role!=='admin'){location.reload();throw Error('Página não encontrada')}
+ }
  const j=await r.json();if(!r.ok)throw Error(j.error);return j
 }
 window.onunhandledrejection=e=>tell(e.reason.message)
@@ -21,7 +24,7 @@ async function go(t=tab,id=''){
  tab=t;selected=id
  const session=await req('/api/start')
  $('side').innerHTML='<a class="logo" href="/">INSPE<span>CAR</span></a>'
- if(session.me?.role!=='admin')return location.replace('/')
+ if(session.me?.role!=='admin')return location.reload()
  D=await req('/admin/data')
  $('side').innerHTML+=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
  $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'

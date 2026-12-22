@@ -17,7 +17,7 @@ try{
  const b={email:'admin@inspecar.local',password:pass}
  assert.equal((await call('/api/auth',b,{origin:'https://example.org'})).code,403)
  assert.equal((await call('/api/auth',b)).code,403)
- assert.equal((await call('/admin')).code,303)
+ assert.equal((await call('/admin')).code,404)
  assert.equal((await call('/api/google/start',{})).code,503)
  const r=await call('/api/auth',{register:true,email:'customer@example.org',name:'Cliente',password:pass})
  assert.equal(r.code,200);assert.match(r.h['set-cookie'][0],/Secure/)

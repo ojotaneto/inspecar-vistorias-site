@@ -164,12 +164,18 @@ const server=http.createServer(async(q,r)=>{
   if(!owner)me=null
   else me.email=ownerEmail
  }
- if(!owner){
-  if(!post&&['/admin','/admin/','/admin.html'].includes(path)){
-   r.writeHead(303,{Location:'/'});return r.end()
+ const notFound=()=>{
+  r.statusCode=404
+  if(post||path.startsWith('/api/')||path.endsWith('.js')||
+     (path.startsWith('/admin/')&&path!=='/admin/'&&!q.headers.accept?.includes('text/html'))){
+   return send({error:'Página não encontrada'})
   }
-  if(path==='/admin.js'||path==='/admin'||path.startsWith('/admin/'))check(false,'Acesso restrito',me?403:401)
+  r.setHeader('Content-Type','text/html; charset=utf-8')
+  return r.end(readFileSync('./public/404.html'))
  }
+ const restricted=path==='/admin'||path==='/admin.js'||path.startsWith('/admin/')
+ if(!owner&&restricted)return notFound()
+ if(!restricted&&!Object.hasOwn(assets,path)&&!['/api/','/foto/','/file/'].some(prefix=>path.startsWith(prefix)))return notFound()
  if(!post&&path==='/admin/'){r.writeHead(303,{Location:'/admin'});return r.end()}
  const flags='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
  function login(row,googleSub=null,email=null){
