@@ -94,7 +94,7 @@ function market(filter='Todos'){
  el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img alt="" loading="lazy" src="/foto/'+c.cover+'">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||empty
  for(let b of el('filters').children)b.setAttribute('aria-pressed',b.textContent===filter)
 }
-el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
+if(el('filters'))el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
 function car(i){
  const c=cars[i]
  showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+(c.photos.length?'<div class="gallery" tabindex="0" role="region" aria-label="Fotos de '+clean(c.name)+'">'+c.photos.map((id,n)=>'<img loading="lazy" src="/foto/'+id+'" alt="'+clean(c.name)+' • foto '+(n+1)+' de '+c.photos.length+'">').join('')+'</div>':'')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+(c.status==='Vendido'?'<p>Veículo vendido. Não está mais disponível para compra.</p>':wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8))))
@@ -255,6 +255,7 @@ function displayOrder(o){
 }
 
 async function stock(){
+ if(!el('inventory'))return
  try{cars=await api('listings');market()}
  catch{el('inventory').innerHTML='<div class="empty">Não foi possível carregar o estoque. <button onclick="stock()">Tentar de novo</button></div>'}
 }
