@@ -1,5 +1,5 @@
 const $=s=>document.getElementById(s),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),br=n=>n==null?'Sob consulta':(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),date=t=>new Date(t).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
-const names={main:'Visão geral',clients:'Clientes',visits:'Vistorias',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
+const names={main:'Visão geral',listings:'Veículos à venda',clients:'Clientes',visits:'Vistorias',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
 let D,tab='main',selected='',timer
 function tell(s){$('error').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('error').textContent='',6500)}
 async function req(url,data,file){
@@ -45,6 +45,16 @@ function render(){
  $('ledger').innerHTML=metrics([['Recebido',sum(p)],['Pendente',sum(rows.filter(x=>!x.paid&&x.status!=='expirada'))],['Consultas',sum(p.filter(x=>x.kind==='placa'))],['CarHunter',sum(p.filter(x=>x.kind==='busca'))],['Vistorias',sum(p.filter(x=>['saldo','sinal'].includes(x.kind)))],['Produtos',sum(p.filter(x=>x.kind==='produto'))]])+orderTable(rows)}
  $('period').onsubmit();return
  }
+ if(tab==='listings'){
+ const x=D.listings.find(c=>c.id===selected)||{}
+ v.innerHTML='<div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
+ form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da INSPECAR</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
+ if(x.id){
+ v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img style="width:100%;height:135px;object-fit:cover" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
+ }
+ v.innerHTML+='<h2>Estoque</h2>'+table('Veículo|Ano|Preço|Situação|Fotos|',D.listings.map(c=>[esc(c.name),c.year,br(c.price),c.status,c.photos.length,button('Editar',"go('listings','"+c.id+"')")]))
+ return
+ }
  if(tab==='clients'){
  v.innerHTML='<input id="search" placeholder="Buscar por nome ou e-mail"><div id="list"></div>'
  $('search').oninput=()=>{$('list').innerHTML=table('Cliente|E-mail|Cadastro|Vistorias|Total pago',D.clients.filter(x=>(x.name+x.email).toLowerCase().includes($('search').value.toLowerCase())).map(x=>[esc(x.name),esc(x.email),date(x.created),vis.filter(z=>z.user===x.id).length,sum(paid.filter(o=>o.user===x.id))]))};$('search').oninput();return
@@ -85,12 +95,19 @@ document.addEventListener('submit',async e=>{
  const b=f.querySelector('button');b.disabled=true;b.textContent='Processando…'
  try{
  for(const k of ['price','travel','budget'])if(k in data)data[k]=data[k]===''?null:Math.round(Number(data[k])*100)
+ if(path==='/admin/listing'){data.km=Number(data.km);data.year=Number(data.year);data.checked=!!data.checked}
  data.published=!!data.published;data.accepted=!!data.accepted
  let result
- if(path==='/admin/upload'){let {file,type,parent,title}=data;result=await req(path+'?'+new URLSearchParams({type,parent,title,ext:file.name.split('.').pop().toLowerCase()}),null,file)}
+ if(path==='/admin/listing/photo')result=await req(path+'?id='+data.id,null,data.file)
+ else if(path==='/admin/upload'){let {file,type,parent,title}=data;result=await req(path+'?'+new URLSearchParams({type,parent,title,ext:file.name.split('.').pop().toLowerCase()}),null,file)}
  else result=await req(path,data)
- await go(tab,['/admin/case','/admin/visit'].includes(path)?result.id:selected)
+ await go(tab,['/admin/case','/admin/visit','/admin/listing'].includes(path)?result.id:selected)
  tell(path==='/admin/bill'?'Cobrança disponível em Minha conta • Pagamentos.':'Salvo.')
  }catch(err){tell(err.message);b.disabled=false;b.textContent='Tentar novamente'}
 })
 go()
+
+async function removePhoto(id,photo){
+ if(!confirm('Remover esta foto da vitrine?'))return
+ await req('/admin/listing/remove-photo',{id,photo});await go('listings',id)
+}

@@ -20,6 +20,8 @@ const db=new DatabaseSync(folder+'/db.sqlite')
 const run=(sql,...args)=>db.prepare(sql).run(...args),one=(s,...a)=>db.prepare(s).get(...a),all=(s,...a)=>db.prepare(s).all(...a)
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,hash TEXT,role TEXT,created INTEGER);
+CREATE TABLE IF NOT EXISTS listings(id TEXT PRIMARY KEY,name TEXT,year INTEGER,km INTEGER,price INTEGER,category TEXT,city TEXT,description TEXT,status TEXT,checked INTEGER,updated INTEGER);
+CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,listing TEXT REFERENCES listings(id),mime TEXT,bytes BLOB);
 CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT,price INTEGER,kind TEXT,published INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,title TEXT,type TEXT,parent TEXT,owner TEXT,mime TEXT,created INTEGER);
 CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),kind TEXT,label TEXT,value INTEGER,plate TEXT,status TEXT,created INTEGER,paid INTEGER,pix TEXT,result TEXT,ref TEXT);
@@ -165,6 +167,13 @@ const server=http.createServer(async(q,r)=>{
  }
  const sid=digest((q.headers.cookie||'').match(/(?:^|; )inspec_session=([a-f0-9]+)/)?.[1]||''),session=sessions.get(sid)
  const me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
+ const owner=me?.role==='admin'&&me.email==='admin@inspecar.local'
+ const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
+ if(path.startsWith('/foto/')&&!post){
+ const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado')))",path.slice(6),Number(owner))
+ check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(pic.bytes)
+ }
+ if(path==='/api/listings'&&!post)return send(listCars(false))
  if(path==='/api/start')return send({me,live,catalog,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
  if(post&&path==='/api/auth'){
  limit('auth:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),30,60000)
@@ -182,8 +191,20 @@ const server=http.createServer(async(q,r)=>{
  if(path.startsWith('/file/'))return serveFile(q,r,me,path.slice(6))
  const admin=me.role==='admin'
  if(path.startsWith('/admin/'))check(admin,'Acesso restrito',403)
+ if(path.startsWith('/admin/listing'))check(owner,'Somente o proprietário pode gerenciar a vitrine.',403)
+ if(post&&path==='/admin/listing/photo'){
+ const id=url.searchParams.get('id')
+ check(one('SELECT id FROM listings WHERE id=?',id),'Selecione um anúncio')
+ let total=0;const chunks=[]
+ for await(const part of q){total+=part.length;check(total<=8*1024*1024,'A foto deve ter até 8 MB');chunks.push(part)}
+ const file=Buffer.concat(chunks),head=file.subarray(0,8).toString('hex')
+ const mime=head.startsWith('ffd8ff')?'image/jpeg':head==='89504e470d0a1a0a'?'image/png':file.toString('ascii',0,4)==='RIFF'&&file.toString('ascii',8,12)==='WEBP'?'image/webp':null
+ check(mime,'Use JPEG, PNG ou WebP')
+ check(one('SELECT count(*) n FROM photos WHERE listing=?',id).n<12,'Limite de 12 fotos')
+ const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
+ }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({live,catalog,clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({live,catalog,listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
  return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
@@ -191,6 +212,19 @@ const server=http.createServer(async(q,r)=>{
  check(post,'Rota inexistente',404)
  const b=await read(q)
  if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Fale com Neto pelo WhatsApp.',503)
+ if(path==='/admin/listing/remove-photo'){
+ run('DELETE FROM photos WHERE id=? AND listing=?',txt(b.photo),txt(b.id));return send({})
+ }
+ if(path==='/admin/listing'){
+ const id=b.id||uid()
+ check(!b.id||one('SELECT id FROM listings WHERE id=?',id),'Anúncio inexistente')
+ check(['Rascunho','Disponível','Reservado','Vendido','Arquivado'].includes(b.status))
+ check(['Sedã','SUV','Hatch','Picape','Outro'].includes(b.category))
+ check(Number.isInteger(b.year)&&b.year>=1900&&b.year<=new Date().getFullYear()+1&&Number.isInteger(b.km)&&b.km>=0&&b.km<10000000&&money(b.price)>0)
+ check(!['Disponível','Reservado'].includes(b.status)||b.checked===true,'Confirme a vistoria antes de publicar.')
+ run('INSERT INTO listings VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,year=excluded.year,km=excluded.km,price=excluded.price,category=excluded.category,city=excluded.city,description=excluded.description,status=excluded.status,checked=excluded.checked,updated=excluded.updated',id,txt(b.name,100),b.year,b.km,b.price,b.category,txt(b.city,80),txt(b.description,1800),b.status,Number(b.checked===true),Date.now())
+ return send({id})
+ }
  if(path==='/api/buy'){
  check(!admin,'Use uma conta de cliente para comprar')
  limit('buy'+me.id,10,60000)

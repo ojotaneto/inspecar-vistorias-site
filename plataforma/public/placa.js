@@ -37,9 +37,6 @@ const panel=el('panel'), content=el('content');
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const clean=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const wa=(msg,label='Falar com Neto')=>'<a class="cta" target="_blank" rel="noopener noreferrer" href="https://wa.me/5581920085098?text='+encodeURIComponent(msg)+'">'+label+'</a>';
-const key='inspecar.eco.v1';
-let state={done:[],ads:[],history:[],used:[],logged:false};
-function persist(){if(cfg?.me)localStorage.setItem(key+cfg.me.id,JSON.stringify(state.ads))}
 el('hamb').onclick=()=>el('hamb').setAttribute('aria-expanded',el('links').classList.toggle('expanded'));
 el('links').onclick=()=>{el('links').classList.remove('expanded');el('hamb').setAttribute('aria-expanded','false')};
 el('close').onclick=()=>panel.close();
@@ -52,27 +49,17 @@ function showPanel(title,body,back=null){
  if(!panel.open)panel.showModal();
  panel.scrollTop=0;el('dialogTitle').focus({preventScroll:true})
 }
-const cars=[
- ['Toyota Corolla XEi','Sedã',2020,'62.000',112900,'Recife','Prata','Repintura na porta traseira direita. Sem sinais de reparo estrutural na inspeção de exemplo.'],
- ['Jeep Renegade Sport','SUV',2022,'48.000',91900,'Olinda','Branco','Marcas superficiais nas rodas dianteiras. Pintura da carroceria sem retoques identificados no exemplo.'],
- ['Peugeot 208 Griffe','Hatch',2023,'31.000',79900,'Jaboatão dos Guararapes','Cinza','Retoque no para-choque traseiro. Sem sinais de reparo estrutural na inspeção de exemplo.']
-];
-const photo=i=>'<div role="img" aria-label="Imagem ilustrativa de '+cars[i][0]+'" class="tile pic'+i+'"></div>';
+let cars=[]
 function market(filter='Todos'){
- el('inventory').innerHTML=cars.map(([name,type,year,km,value,city],i)=>filter==='Todos'||type===filter?'<button class="listing" onclick="car('+i+')"><div class="tile pic'+i+'"><i>Vistoriado · Exemplo</i></div><div class="desc"><b>'+name+'</b><small>'+year+' • '+km+' km • '+city+'</small><span>'+cash(value)+'</span>Ver carro e laudo</div></button>':'').join('');
+ el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img style="aspect-ratio:1.5;height:auto;object-fit:cover" src="/foto/'+c.cover+'" alt="">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||'<p style="grid-column:1/-1">Nenhum veículo disponível nesta seleção. <a href="#carhunter">Peça uma busca ao CarHunter</a></p>'
  for(let b of el('filters').children)b.setAttribute('aria-pressed',b.textContent===filter)
 }
-el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)};market();
+el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
 function car(i){
- const [name,type,year,km,value,city,color]=cars[i];
- showPanel(name,photo(i)+'<b>'+cash(value)+'</b><p>'+type+' • '+year+' • '+color+' • Automático<br>'+km+' km • '+city+'</p><small class="note">Anúncio fictício para demonstração. Veículo indisponível para compra.</small><button class="contact" onclick="report('+i+',true)">Ver laudo de exemplo</button>'+wa('Olá, Neto! Vi o exemplo do '+name+' no site. Você pode procurar um carro parecido para mim?','Buscar um carro parecido'))
+ const c=cars[i]
+ showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+c.photos.map(id=>'<img style="height:auto;border-radius:10px" src="/foto/'+id+'" alt="Foto do veículo">').join('')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8)))
 }
-function report(i,publicView=false){
- if(!publicView&&!state.logged)return account('docs');
- const c=cars[i];
- showPanel('Laudo de vistoria', '<small class="note">Exemplo fictício • Sem validade técnica</small><h3>'+c[0]+' • '+c[2]+'</h3><p>Vistoria mecânica • '+c[3]+' km</p><div class="sheet"><b>Estrutura e pintura</b><p>'+c[7]+'</p></div><div class="sheet"><b>Mecânica e eletrônica</b><p>Nenhum vazamento visível no motor. Sem falhas ativas no scanner neste exemplo.</p></div><b>Resultado ilustrativo • Aprovado com observações</b><button class="contact" onclick="window.print()">Imprimir ou salvar em PDF</button>',publicView?()=>car(i):()=>account('docs'))
-}
-const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],sell:['Anunciar carro','Preparar anúncio'],help:['Dúvidas','Falar com Neto'],app:['INSPEC','Em desenvolvimento']};
+const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Falar com Neto'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
 let cfg,profile
 async function api(path,b){
@@ -92,7 +79,7 @@ function products(){
  el('extras').querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>product(b.dataset.product))
 }
 async function setup(){
- cfg=await api('start');state.logged=!!cfg.me;state.ads=[];try{state.ads=JSON.parse(localStorage.getItem(key+cfg.me?.id)||'[]')}catch{}
+ cfg=await api('start');cars=await api('listings');market()
  el('who').textContent=cfg.me?cfg.me.name.split(' ')[0]:'Minha conta'
  el('mode').hidden=cfg.live||cfg.catalog
  if(cfg.catalog){
@@ -119,17 +106,12 @@ async function account(page='home'){
  if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||empty)
  if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+'</div>').join('')||empty)
  if(page==='learn'||page==='book')show(cfg.items.filter(i=>i.kind===(page==='learn'?'course':'ebook')).map(i=>'<button class="item" onclick="product(\''+i.id+'\')">'+clean(i.title)+'<small>'+(profile.available.includes(i.id)?'Abrir':!i.ready?'Em breve':realPrice(i.price))+'</small></button>').join('')||empty)
- if(page==='sell')sellScreen(show);
+
  if(page==='help'){
- show('<details><summary>O CarHunter tem limite de vistorias?</summary><p>Não. Todas são completas e ilimitadas durante a busca contratada.</p></details><details><summary>Quando recebo o laudo?</summary><p>Depois que o vistoriador confirmar o término e você quitar o saldo.</p></details><details><summary>Como anuncio meu carro?</summary><p>Abra Anunciar meu carro e prepare o pedido. A equipe combina a vistoria com você antes da publicação.</p></details><form class="pad" id="helpForm"><label>Sua dúvida<textarea id="doubt" maxlength="700" required placeholder="O que você gostaria de saber?"></textarea></label><button class="cta">Continuar no WhatsApp</button></form>');
+ show('<details><summary>O CarHunter tem limite de vistorias?</summary><p>Não. Todas são completas e ilimitadas durante a busca contratada.</p></details><details><summary>Quando recebo o laudo?</summary><p>Depois que o vistoriador confirmar o término e você quitar o saldo.</p></details><form class="pad" id="helpForm"><label>Sua dúvida<textarea id="doubt" maxlength="700" required placeholder="O que você gostaria de saber?"></textarea></label><button class="cta">Continuar no WhatsApp</button></form>');
  el('helpForm').onsubmit=e=>{e.preventDefault();if(el('doubt').value.trim())window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! '+el('doubt').value.trim()),'_blank','noopener,noreferrer')}
  }
  if(page==='app')show('<div class="label">Em desenvolvimento</div><h3>Monitoramento do veículo</h3><p>O app INSPEC ainda não foi lançado. Veja um exemplo do painel com o carro ligado.</p><div class="sheet">Rotação do motor <b>850 rpm</b></div><div class="sheet">Temperatura do motor <b>89 °C</b></div><div class="sheet">Tensão da bateria <b>13,9 V</b></div><small>Dados simulados. Nenhum carro conectado.</small>'+wa('Olá, Neto! Gostaria de saber quando o app INSPEC estiver disponível.','Pedir aviso de lançamento'))
-}
-function sellScreen(show){
- show('<p>Prepare seu anúncio e envie o pedido pelo WhatsApp. A publicação depende da vistoria e da aprovação da INSPECAR.</p>'+state.ads.map((a,i)=>'<div class="sheet"><b>'+clean(a.car)+' • '+clean(a.year)+'</b><small>Rascunho local • '+cash(a.price)+'</small>'+wa('Olá, Neto! Quero anunciar meu '+a.car+', ano '+a.year+', com '+a.km+' km, por '+cash(a.price)+'. Podemos marcar a vistoria?','Enviar pedido pelo WhatsApp')+'<button class="contact" data-rm="'+i+'">Excluir rascunho</button></div>').join('')+'<form class="pad" id="adForm"><label>Marca e modelo<input name="car" maxlength="70" required placeholder="Ex. Honda City"></label><label>Ano<input name="year" type="number" min="1900" max="'+(new Date().getFullYear()+1)+'" required></label><label>Quilometragem<input name="km" type="number" min="0" required></label><label>Preço em reais<input name="price" type="number" min="1" step=".01" required></label><button class="cta">Salvar rascunho</button></form>');
- el('adForm').onsubmit=e=>{e.preventDefault();let a=Object.fromEntries(new FormData(e.target));a.price=Number(a.price);if(!a.car.trim())return;state.ads.unshift(a);persist();account('sell')};
- content.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{state.ads.splice(Number(b.dataset.rm),1);persist();account('sell')})
 }
 async function product(id){
  if(!cfg.me)return auth(()=>product(id))

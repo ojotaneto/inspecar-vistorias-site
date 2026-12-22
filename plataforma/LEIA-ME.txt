@@ -41,8 +41,9 @@ ROTEIRO DE TESTE
   Não há robô de pesquisa no Facebook Marketplace ou na OLX.
 • Faturamento — consulte por período. Valores brutos pagos, sem taxas ou estornos.
   O modo teste mantém números fictícios em uma base separada.
-• Os anúncios públicos, o app e seus dados continuam sendo exemplos. Rascunhos de
-  anúncios são locais. As solicitações comerciais continuam pelo WhatsApp.
+• Veículos à venda — somente a conta admin@inspecar.local pode cadastrar e editar.
+  Salve o rascunho, inclua fotos e marque a vistoria antes de publicar como Disponível.
+  Reservado continua visível. Vendido e Arquivado saem da vitrine. O cliente não cadastra carros.
 • Para rodar a bateria de testes isolada, abra o terminal na pasta e use node test.mjs.
 
 INTEGRAÇÕES E LIMITES
