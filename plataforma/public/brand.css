@@ -1,0 +1,11 @@
+/* Inspecar Convergência V1 — tokens de marca independentes de framework. */
+@font-face {font-family:Manrope;src:url("/Manrope_400Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap}
+@font-face {font-family:Manrope;src:url("/Manrope_700Bold.ttf") format("truetype");font-weight:700;font-style:normal;font-display:swap}
+:root {
+ --brand-orange: #E85D25;
+ --brand-carbon: #16181B;
+ --brand-off-white: #F5F4F0;
+ --brand-technical-gray: #858A91;
+ --brand-font: Manrope, Arial, sans-serif;
+ --brand-on-accent: #16181B;
+}

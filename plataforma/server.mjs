@@ -148,8 +148,8 @@ function serveFile(q,r,user,id){
  r.writeHead(partial?206:200,{'Content-Type':f.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline; filename="inspecar.'+f.mime.split('/')[1]+'"'})
  createReadStream(path,{start,end}).on('error',()=>r.destroy()).pipe(r)
 }
-const assets={'/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg'}
-const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp'}
+const assets={'/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css'}
+const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp',svg:'image/svg+xml',ico:'image/x-icon',png:'image/png',ttf:'font/ttf',json:'application/json',txt:'text/plain'}
 const server=http.createServer(async(q,r)=>{
  try{
  const send=data=>{r.setHeader('Content-Type','application/json');r.end(JSON.stringify(data))}

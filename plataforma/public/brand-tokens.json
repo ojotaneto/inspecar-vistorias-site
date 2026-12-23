@@ -1,0 +1,17 @@
+{
+  "brand": "Inspecar",
+  "colors": {
+    "orange": "#E85D25",
+    "carbon": "#16181B",
+    "offWhite": "#F5F4F0",
+    "technicalGray": "#858A91"
+  },
+  "typography": {
+    "family": "Manrope",
+    "weights": [
+      400,
+      700
+    ]
+  },
+  "logo": "Convergência/Equilibrada"
+}
