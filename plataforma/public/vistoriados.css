@@ -6,17 +6,16 @@
 #vistoriados .gallery-control[hidden]{display:none}
 #vistoriados .gallery-control svg{width:14px;height:14px;flex:none}
 #vistoriados .gallery-control:focus-visible{outline:2px solid #ff8b58;outline-offset:3px}
-#vistoriados .gallery-window{--card-width:176px;--card-gap:10px;--duration:103s;overflow:hidden;max-width:100%;border-radius:10px;position:relative}
+#vistoriados .gallery-window{--card-width:176px;--card-gap:10px;--duration:220s;overflow:hidden;max-width:100%;border-radius:10px;position:relative}
 #vistoriados .gallery-track{display:flex;width:max-content;animation:inspecar-gallery-loop var(--duration) linear infinite}
 #vistoriados .gallery-group{display:flex;gap:var(--card-gap);padding-right:var(--card-gap);flex:none}
 #vistoriados .gallery-image{display:block;width:var(--card-width);height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:9px;border:1px solid #ffffff13;background:#242629;flex:none}
 #vistoriados .gallery-window[data-paused="true"] .gallery-track,
 #vistoriados .gallery-window[data-offscreen="true"] .gallery-track{animation-play-state:paused}
-@media(hover:hover){#vistoriados .gallery-window:hover .gallery-track{animation-play-state:paused}}
 @keyframes inspecar-gallery-loop{to{transform:translateX(-50%)}}
 @media(max-width:600px){
  #vistoriados{padding:18px 0 21px}
- #vistoriados .gallery-window{--card-width:133px;--card-gap:8px;--duration:78s}
+ #vistoriados .gallery-window{--card-width:133px;--card-gap:8px;--duration:166s}
  #vistoriados .gallery-heading{gap:8px;margin-bottom:11px}
  #vistoriados .gallery-control{min-height:44px;padding-inline:8px}
 }
