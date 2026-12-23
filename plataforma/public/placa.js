@@ -149,7 +149,7 @@ async function googleButton(after){
   await googleReady
   if(!box.isConnected)return
   box.textContent=''
-  window.google.accounts.id.renderButton(box,{theme:'filled_black',type:'standard',size:'large',text:'continue_with',locale:'pt-BR',width:Math.min(340,Math.floor(box.clientWidth))})
+  window.google.accounts.id.renderButton(box,{theme:'outline',type:'standard',size:'large',shape:'pill',text:'signin_with',logo_alignment:'left',locale:'pt-BR',width:Math.min(300,Math.floor(box.clientWidth))})
  }catch{box.textContent='Google indisponível. Recarregue a página para tentar de novo.'}
 }
 function auth(after,register=false){
