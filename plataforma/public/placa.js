@@ -10,7 +10,7 @@ input.addEventListener('input',()=>{
  msg.classList.toggle('valid',!!plate);
  if(plate)msg.textContent='Placa no formato correto.';
  else if(input.value.trim().replace(/[- ]/g,'').length>=7){input.setAttribute('aria-invalid','true');msg.textContent='Use o formato ABC1234 ou ABC1D23.'}
- assist.href=plate?'https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! Quero consultar a placa '+plate+'.'):original;
+ assist.href=plate?'https://wa.me/5581920085098?text='+encodeURIComponent('Olá! Quero consultar a placa '+plate+'.'):original;
 });
 document.getElementById('check').addEventListener('submit',e=>{
  e.preventDefault();
@@ -29,7 +29,7 @@ const defaultHunter= hunter.href;
 function composeHunter(){
  const model=document.getElementById('model').value.trim();
  const budget=document.getElementById('budget').value.trim();
- const lines=['Olá, Neto! Tenho interesse no CarHunter.',model && 'Procuro: '+model,budget && 'Orçamento: '+budget,'Podemos conversar sobre a busca?'];
+ const lines=['Olá! Tenho interesse no CarHunter.',model && 'Procuro: '+model,budget && 'Orçamento: '+budget,'Podemos conversar sobre a busca?'];
  hunter.href=model||budget?'https://wa.me/5581920085098?text='+encodeURIComponent(lines.filter(Boolean).join('\n')):defaultHunter;
 }
 document.querySelectorAll('.brief input').forEach(el=>el.addEventListener('input',composeHunter));
@@ -39,7 +39,7 @@ const el=id=>document.getElementById(id);
 const panel=el('panel'), content=el('content');
 const cash=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const clean=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const wa=(msg,label='Falar com Neto')=>'<a class="cta" target="_blank" rel="noopener noreferrer" href="https://wa.me/5581920085098?text='+encodeURIComponent(msg)+'">'+label+'</a>';
+const wa=(msg,label='Atendimento pelo WhatsApp')=>'<a class="cta" target="_blank" rel="noopener noreferrer" href="https://wa.me/5581920085098?text='+encodeURIComponent(msg)+'">'+label+'</a>';
 function setMenu(open){
  el('links').classList.toggle('expanded',open)
  el('hamb').setAttribute('aria-expanded',String(open))
@@ -97,7 +97,7 @@ function market(filter='Todos'){
 if(el('filters'))el('filters').onclick=e=>{if(e.target.tagName==='BUTTON')market(e.target.textContent)}
 function car(i){
  const c=cars[i]
- showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+(c.photos.length?'<div class="gallery" tabindex="0" role="region" aria-label="Fotos de '+clean(c.name)+'">'+c.photos.map((id,n)=>'<img loading="lazy" src="/foto/'+id+'" alt="'+clean(c.name)+' • foto '+(n+1)+' de '+c.photos.length+'">').join('')+'</div>':'')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+(c.status==='Vendido'?'<p>Veículo vendido. Não está mais disponível para compra.</p>':wa('Olá, Neto! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8))))
+ showPanel(c.name,'<b>'+realPrice(c.price)+' • '+clean(c.status)+'</b><p>'+clean(c.category)+' • '+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</p>'+(c.photos.length?'<div class="gallery" tabindex="0" role="region" aria-label="Fotos de '+clean(c.name)+'">'+c.photos.map((id,n)=>'<img loading="lazy" src="/foto/'+id+'" alt="'+clean(c.name)+' • foto '+(n+1)+' de '+c.photos.length+'">').join('')+'</div>':'')+'<p style="white-space:pre-wrap">'+clean(c.description)+'</p>'+(c.status==='Vendido'?'<p>Veículo vendido. Não está mais disponível para compra.</p>':wa('Olá! Tenho interesse no '+c.name+' '+c.year+' da vitrine INSPECAR. Referência '+c.id.slice(0,8))))
  const gallery=content.querySelector('.gallery')
  if(gallery&&c.photos.length>1){
   gallery.insertAdjacentHTML('afterend','<div class="line galleryNav"><button class="minor">Anterior</button><small aria-live="polite">1 / '+c.photos.length+'</small><button class="minor">Próxima</button></div>')
@@ -114,7 +114,7 @@ function car(i){
   update()
  }
 }
-const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Falar com Neto'],app:['INSPEC','Em desenvolvimento']};
+const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Atendimento pelo WhatsApp'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
 let cfg,profile
 async function api(path,b){
@@ -170,7 +170,7 @@ function auth(after,register=false){
 }
 function products(){
  const titles={service:'Serviço',course:'Curso',ebook:'E-book',app:'Monitoramento'}
- el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><small>'+titles[i.kind]+'</small><h3>'+clean(i.title)+'</h3><b>'+realPrice(i.price)+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="#consulta" class="contact">Consultar placa</a>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá, Neto! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
+ el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><small>'+titles[i.kind]+'</small><h3>'+clean(i.title)+'</h3><b>'+realPrice(i.price)+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="#consulta" class="contact">Consultar placa</a>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
  el('extras').querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>product(b.dataset.product))
 }
 async function setup(){
@@ -206,9 +206,9 @@ async function account(page='home'){
 
  if(page==='help'){
  show('<details><summary>O CarHunter tem limite de vistorias?</summary><p>Não. Todas são completas e ilimitadas durante a busca contratada.</p></details><details><summary>Quando recebo o laudo?</summary><p>Depois que o vistoriador confirmar o término e você quitar o saldo.</p></details><form class="pad" id="helpForm"><label>Sua dúvida<textarea id="doubt" maxlength="700" required placeholder="O que você gostaria de saber?"></textarea></label><button class="cta">Continuar no WhatsApp</button></form>');
- el('helpForm').onsubmit=e=>{e.preventDefault();if(el('doubt').value.trim())window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! '+el('doubt').value.trim()),'_blank','noopener,noreferrer')}
+ el('helpForm').onsubmit=e=>{e.preventDefault();if(el('doubt').value.trim())window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá! '+el('doubt').value.trim()),'_blank','noopener,noreferrer')}
  }
- if(page==='app')show('<div class="label">Em desenvolvimento</div><h3>Monitoramento do veículo</h3><p>O app INSPEC ainda não foi lançado. Veja um exemplo do painel com o carro ligado.</p><div class="sheet">Rotação do motor <b>850 rpm</b></div><div class="sheet">Temperatura do motor <b>89 °C</b></div><div class="sheet">Tensão da bateria <b>13,9 V</b></div><small>Dados simulados. Nenhum carro conectado.</small>'+wa('Olá, Neto! Gostaria de saber quando o app INSPEC estiver disponível.','Pedir aviso de lançamento'))
+ if(page==='app')show('<div class="label">Em desenvolvimento</div><h3>Monitoramento do veículo</h3><p>O app INSPEC ainda não foi lançado. Veja um exemplo do painel com o carro ligado.</p><div class="sheet">Rotação do motor <b>850 rpm</b></div><div class="sheet">Temperatura do motor <b>89 °C</b></div><div class="sheet">Tensão da bateria <b>13,9 V</b></div><small>Dados simulados. Nenhum carro conectado.</small>'+wa('Olá! Gostaria de saber quando o app INSPEC estiver disponível.','Pedir aviso de lançamento'))
 }
 async function product(id){
  if(!cfg)await setup()
@@ -224,7 +224,7 @@ async function product(id){
 }
 async function startPlate(p){
  if(!cfg)await setup()
- if(cfg?.catalog){window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá, Neto! Quero consultar a placa '+p+'.'),'_blank','noopener,noreferrer');return}
+ if(cfg?.catalog){window.open('https://wa.me/5581920085098?text='+encodeURIComponent('Olá! Quero consultar a placa '+p+'.'),'_blank','noopener,noreferrer');return}
  if(!cfg.me)return auth(()=>startPlate(p))
  const i=cfg.items.find(x=>x.id==='placa')
  showPanel('Consultar '+p,'<p>Confirme a placa antes de gerar a cobrança de '+realPrice(i.price)+'. O resultado ficará em Minha conta.</p><button class="cta" id="buyNow">Gerar Pix</button>')
@@ -240,7 +240,7 @@ async function openOrder(id){
 }
 function displayOrder(o){
  let body='<p>'+clean(o.plate)+' • '+realPrice(o.value)+' • '+clean(o.status)+'</p><small>Pedido '+o.id+'</small>'
- if(!o.paid&&cfg.catalog)body+=wa('Olá, Neto! Preciso de ajuda com meu pedido.')
+ if(!o.paid&&cfg.catalog)body+=wa('Olá! Preciso de ajuda com meu pedido.')
  else if(!o.paid&&o.status!=='expirada'){
  if(o.pix&&cfg.live)body+='<label>Pix Copia e Cola<textarea readonly id="pix">'+clean(o.pix)+'</textarea></label><button class="contact" id="copy">Copiar Pix</button>'
  body+='<button id="verify" class="cta">'+(cfg.live?'Verificar pagamento na Woovi':'Simular pagamento • teste')+'</button>'

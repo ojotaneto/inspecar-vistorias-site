@@ -280,7 +280,7 @@ const server=http.createServer(async(q,r)=>{
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
- if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Fale com Neto pelo WhatsApp.',503)
+ if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
  if(path==='/admin/store'){
  check(owner,'Acesso restrito',403)
  check(typeof b.enabled==='boolean','Estado da loja inválido')
