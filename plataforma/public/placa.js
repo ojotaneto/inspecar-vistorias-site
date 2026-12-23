@@ -90,7 +90,7 @@ function showPanel(title,body,back=null){
 let cars=[]
 function market(filter='Todos'){
  el('filters').hidden=!cars.length
- const empty=cars.length?'<div class="empty">Nenhum carro nesta categoria.<br><button type="button" onclick="market();el(\'filters\').firstElementChild.focus()">Ver todos os veículos</button></div>':'<div class="empty"><b>Sem veículos em estoque no momento.</b><br>Me diga o que procura e eu busco para você.<br><a href="#carhunter">Iniciar minha busca</a></div>'
+ const empty=cars.length?'<div class="empty">Nenhum carro nesta categoria.<br><button type="button" onclick="market();el(\'filters\').firstElementChild.focus()">Ver todos os veículos</button></div>':'<div class="empty"><b>Sem veículos em estoque no momento.</b><br>Conte para nós o que procura e buscamos para você.<br><a href="#carhunter">Iniciar minha busca</a></div>'
  el('inventory').innerHTML=cars.map((c,i)=>filter==='Todos'||c.category===filter?'<button class="listing" onclick="car('+i+')">'+(c.cover?'<img alt="" loading="lazy" src="/foto/'+c.cover+'">':'')+'<div class="desc"><small>Vistoriado • '+clean(c.status)+'</small><b>'+clean(c.name)+'</b><small>'+c.year+' • '+c.km.toLocaleString('pt-BR')+' km • '+clean(c.city)+'</small><span>'+realPrice(c.price)+'</span>Ver detalhes</div></button>':'').join('')||empty
  for(let b of el('filters').children)b.setAttribute('aria-pressed',b.textContent===filter)
 }
