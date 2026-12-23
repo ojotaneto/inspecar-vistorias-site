@@ -158,6 +158,8 @@ try{
  await c(doc('vehicle'),pdf,404)
  await a('/api/laudos/verify',{id,signers:true,integrity:true,docs:true,authority:true,proof:'SIMULAÇÃO: sem validação real'},400)
  for(const k of ['validation','vehicle','representative'])await a(doc(k),pdf)
+ await a('/api/laudos/verify',{id,signers:true,integrity:true,docs:true,authority:true,proof:''},400)
+ await assessor('/api/laudos/start',{id},400)
  await a('/api/laudos/verify',{id,signers:true,integrity:true,docs:true,authority:true,proof:'SIMULAÇÃO: sem validação real'})
  await c(doc('signed'),signed,400)
  await assessor('/api/laudos/start',{id})

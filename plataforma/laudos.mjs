@@ -60,7 +60,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
  const actor=owner?ownerEmail:me?.email
  if(path==='/api/laudos/data'&&!post){
   check(owner||me?.role==='inspector','Página não encontrada',404)
-  const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all('SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? ORDER BY day DESC',actor)
+  const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all("SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? AND NOT EXISTS(SELECT 1 FROM structured_reports sr WHERE sr.visit=v.id AND sr.status='deleted') ORDER BY day DESC",actor)
   return send({owner,visits:rows.map(v=>({...v,pdfId:v.report||null,...detail(v.id,owner)})),...(owner?{staff:all('SELECT * FROM inspector_roles ORDER BY name'),templates:all('SELECT * FROM inspection_templates'),audit:all('SELECT * FROM inspection_audit ORDER BY at DESC LIMIT 150'),docNames}: {})})
  }
  if(path==='/api/laudos/pdf'&&!post){
@@ -87,7 +87,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
  if(path==='/api/laudos/template'){
   canOwner(owner);check(['cautelar','completa','contract'].includes(b.kind));const body=txt(b.body,60000)
   if(b.kind!=='contract')getCheck({body})
-  else {check(body.includes('{{codigo}}')&&body.includes('{{cliente}}')&&body.includes('{{loja}}')&&body.includes('{{placa}}')&&body.includes('{{prestadora}}')&&body.includes('{{valor}}'),'Mantenha os campos obrigatórios');if(b.approved)check(!body.includes('[Inserir cláusulas'),'Substitua o texto provisório por cláusulas aprovadas')}
+  else {check(['codigo','cliente','cpf','loja','documento_loja','representante','cpf_representante','prestadora','veiculo','placa','servico','data','valor'].every(k=>body.includes('{{'+k+'}}')),'Mantenha todos os campos obrigatórios do modelo');if(b.approved)check(!body.includes('[Inserir cláusulas'),'Substitua o texto provisório por cláusulas aprovadas')}
   run('UPDATE inspection_templates SET body=?,approved=?,version=version+1 WHERE kind=?',body,Number(b.approved===true),b.kind);audit(null,actor,'modelo atualizado',b.kind);return send({})
  }
  const id=txt(b.id,80),v=canWork(id,me,owner),j=job(id),current=report(id)
@@ -112,7 +112,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
   check(b.signers===true&&b.integrity===true&&b.docs===true&&b.authority===true,'Confirme todas as verificações')
   check(JSON.parse(j.required).every(k=>one('SELECT 1 FROM inspection_documents WHERE visit=? AND kind=?',id,k)),'Faltam documentos obrigatórios')
   const signed=one("SELECT hash FROM inspection_documents WHERE visit=? AND kind='signed'",id);check(signed.hash!==j.contract,'O PDF enviado é igual ao original não assinado')
-  run('UPDATE inspection_jobs SET verified=?,verified_by=? WHERE visit=?',Date.now(),actor,id);audit(id,actor,'conferência manual das assinaturas e documentos',txt(b.proof,500)+' | '+signed.hash);return send({})
+  const proof=txt(b.proof,500);const hashes=all('SELECT kind,hash FROM inspection_documents WHERE visit=?',id).map(d=>d.kind+':'+d.hash).join(' | ');atomic(()=>{run('UPDATE inspection_jobs SET verified=?,verified_by=? WHERE visit=?',Date.now(),actor,id);audit(id,actor,'conferência manual das assinaturas e documentos',proof+' | '+hashes)});return send({})
  }
  if(path==='/api/laudos/start'){
   check(v.status==='Agendada'&&!current&&ready(id),'A vistoria só começa após conferência do contrato e dos documentos');const t=template(v.service);check(t?.approved,'O proprietário precisa aprovar o checklist')
