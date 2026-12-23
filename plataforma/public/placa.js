@@ -114,7 +114,7 @@ function car(i){
   update()
  }
 }
-const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Atendimento pelo WhatsApp'],app:['INSPEC','Em desenvolvimento']};
+const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],contracts:['Meus contratos','Documentos e assinaturas'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Atendimento pelo WhatsApp'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
 let cfg,profile
 async function api(path,b){
@@ -191,6 +191,7 @@ async function account(page='home'){
  if(!cfg.me)return auth(()=>account(page))
  if(['admin','inspector'].includes(cfg.me.role)){location.href='/admin';return}
  profile=await api('me')
+ if(cfg.me.role==='seller')return location.href='/assinar'
  if(page==='home'){
  showPanel('Olá, '+cfg.me.name+'!','<div class="portal">'+Object.entries(tabs).map(([id,[name,sub]])=>'<button data-page="'+id+'">'+name+'<small>'+sub+'</small></button>').join('')+'</div><button class="contact" id="out">Sair da conta</button>')
  content.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>account(b.dataset.page))
@@ -201,7 +202,8 @@ async function account(page='home'){
  if(page==='orders')show(profile.orders.map(row).join('')||placeholder('Seus pedidos e pagamentos aparecerão aqui.'))
  if(page==='history')show((profile.orders.filter(x=>x.kind==='placa').map(row).join('')||placeholder('Nenhuma consulta de placa nesta conta.'))+'<button class="cta" onclick="panel.close();location.hash=\'consulta\'">Consultar placa</button>')
  if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||placeholder('Você ainda não iniciou uma busca.','carhunter','Conhecer o CarHunter'))
- if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.contract?'<button class="contact" onclick="contractView(\''+v.id+'\')">Contrato e documentos</button>':'')+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+(v.video?'<a class="contact" target="_blank" rel="noopener noreferrer" href="'+clean(v.video)+'">Assistir à vistoria no YouTube</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias'))
+ if(page==='contracts')show((profile.contracts||[]).map(c=>'<div class="sheet"><b>'+clean(c.title)+'</b><p>'+(c.verified?'Assinaturas conferidas':'Aguardando assinatura ou conferência')+'</p><a class="contact" href="/assinar?id='+encodeURIComponent(c.id)+'">Abrir contrato</a></div>').join('')||placeholder('Seus contratos emitidos aparecerão aqui.'))
+ if(page==='docs')show('<p class="sheet">O laudo só será liberado após pagamento integral e confirmação de finalização da vistoria pelo avaliador.</p>'+ (profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.newContract?'<a class="contact" href="/assinar?id='+encodeURIComponent(v.newContract)+'">Contrato e documentos</a>':v.contract?'<button class="contact" onclick="contractView(\''+v.id+'\')">Contrato e documentos</button>':'')+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+(v.video?'<a class="contact" target="_blank" rel="noopener noreferrer" href="'+clean(v.video)+'">Assistir à vistoria no YouTube</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias')))
  if(page==='learn'||page==='book')show(cfg.items.filter(i=>i.kind===(page==='learn'?'course':'ebook')).map(i=>'<button class="item" onclick="product(\''+i.id+'\')">'+clean(i.title)+'<small>'+(profile.available.includes(i.id)?'Abrir':!i.ready?'Em breve':realPrice(i.price))+'</small></button>').join('')||empty)
 
  if(page==='help'){

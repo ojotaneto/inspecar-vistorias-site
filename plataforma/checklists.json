@@ -1,0 +1,18 @@
+{
+  "cautelar": {
+    "Estrutura": ["Longarinas dianteiras e traseiras","Colunas A, B e C","Torres de suspensão","Caixas de ar","Painéis dianteiro e traseiro","Assoalho e porta-malas","Soldas e pontos de união","Indícios de colisão e reparação estrutural"],
+    "Pintura": ["Repinturas","Aplicação de massa","Espessura da pintura","Alinhamento das peças","Corrosão","Condição do verniz"],
+    "Pneus e rodas": ["Desgaste dos pneus","Desgaste irregular","Data de fabricação","Trincas, bolhas e deformações","Condição das rodas"],
+    "Identificação": ["Identificação do chassi","Etiquetas de identificação","Gravação dos vidros","Conferência documental"]
+  },
+  "completa": {
+    "Motor": ["Nível e condição do óleo","Nível e condição do líquido de arrefecimento","Vazamentos de óleo","Vazamentos de líquido de arrefecimento","Ruídos anormais","Funcionamento em marcha lenta","Fumaça no escapamento","Coxins do motor","Correias e mangueiras","Indícios de superaquecimento"],
+    "Câmbio e transmissão": ["Funcionamento do câmbio","Engate das marchas","Trancos e patinação","Ruídos anormais","Vazamentos","Funcionamento da embreagem","Coxins do câmbio","Semieixos e juntas homocinéticas"],
+    "Suspensão e direção": ["Amortecedores","Molas","Buchas e bandejas","Pivôs","Bieletas","Terminais de direção","Caixa de direção","Rolamentos","Coifas","Folgas e ruídos"],
+    "Freios": ["Discos","Pastilhas","Fluido de freio","Vazamentos","Freio de estacionamento","Funcionamento da frenagem"],
+    "Eletrônica e quilometragem": ["Scanner automotivo","Leitura dos módulos acessíveis","Falhas presentes e armazenadas","Sistema de airbag","Sistema ABS","Análise da quilometragem registrada nos módulos","Comparação com o desgaste do veículo","Histórico de manutenção","Contato com a concessionária quando possível"],
+    "Rodagem": ["Aceleração e retomada","Trocas de marcha","Estabilidade direcional","Vibrações","Ruídos em movimento","Comportamento da suspensão","Funcionamento dos freios"],
+    "Conforto e equipamentos": ["Ar-condicionado","Vidros elétricos","Travas elétricas","Iluminação","Multimídia","Painel de instrumentos","Retrovisores elétricos","Limpadores de para-brisa"],
+    "Histórico veicular": ["Histórico veicular pela placa","Histórico de leilão","Restrições veiculares","Registros de sinistro","Histórico de proprietários e locadoras"]
+  }
+}

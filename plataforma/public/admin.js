@@ -100,7 +100,7 @@ function render(){
  return
  }
  if(tab==='clients'){
- v.innerHTML='<input id="search" type="search" aria-label="Buscar cliente" placeholder="Buscar por nome ou e-mail"><div id="list"></div>'
+ v.innerHTML='<input id="search" type="search" aria-label="Buscar cliente" placeholder="Buscar por nome ou e-mail"><div id="list"></div><h2>Vendedores cadastrados</h2>'+table('Nome|E-mail Google|Cadastro',(D.sellers||[]).map(x=>[esc(x.name),esc(x.email),date(x.created)]))
  $('search').oninput=()=>{$('list').innerHTML=table('Cliente|E-mail|Cadastro|Vistorias|Total pago',D.clients.filter(x=>(x.name+x.email).toLowerCase().includes($('search').value.toLowerCase())).map(x=>[esc(x.name),esc(x.email),date(x.created),vis.filter(z=>z.user===x.id).length,sum(paid.filter(o=>o.user===x.id))]))};$('search').oninput();return
  }
  if(tab==='prices'||tab==='library'){
@@ -110,12 +110,12 @@ function render(){
  }
  if(tab==='visits'){
  const x=D.visits.find(x=>x.id===selected)||{}
- v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
+ v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+(x.id?'<a class="minor" href="/contratos-admin?target='+encodeURIComponent(x.id)+'">Contratos e assinaturas</a>':'')+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
  if(x.id&&x.status!=='Liberada'){
  const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
  v.innerHTML+='<h2>'+esc(x.plate)+' • '+client(x.user)+'</h2>'+fileList(x.id)+'<a class="minor" href="/laudos?vistoria='+x.id+'">Gerenciar contrato e laudo</a>'+ (x.status==='Realizada'&&!x.report?upload(x.id,'report'):'')
  if(!x.caseId){
- if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',D.orders.filter(o=>o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)]))+price('travel','Deslocamento',0)+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
+ if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',[['nenhuma','Sem consulta anterior'],...D.orders.filter(o=>o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)])])+price('travel','Deslocamento',0)+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
  if(x.status==='Realizada'&&!orders.some(o=>o.kind==='saldo'))v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'saldo'),'Cobrar saldo')
  v.innerHTML+=orderTable(orders)}
  if(x.status==='Realizada')v.innerHTML+=form('/admin/release','','Liberar laudo após quitação',x.id)
@@ -125,7 +125,7 @@ function render(){
  const c=D.cases.find(x=>x.id===selected)||{}
  v.innerHTML='<p>Cadastre manualmente oportunidades da OLX e do Facebook Marketplace. Busca automática por IA prevista para uma próxima versão.</p>'+form('/admin/case',users(c.user)+inp('wish','Modelo e critérios',c.wish)+price('budget','Orçamento',c.budget)+select('step','Etapa',['Em busca','Em vistoria','Negociação','Entregue','Cancelada'],c.step)+inp('next','Próxima ação',c.next,'text',''),'Salvar busca',c.id)+table('Cliente|Busca|Orçamento|Etapa|Próxima ação|Vistorias|',D.cases.map(x=>[client(x.user),esc(x.wish),br(x.budget),esc(x.step),esc(x.next),vis.filter(y=>y.caseId===x.id).length,button('Gerenciar',"go('cases','"+x.id+"')")]))
  if(c.id){
- v.innerHTML+='<h2>'+client(c.user)+' • '+esc(c.wish)+'</h2>'+ (D.orders.some(o=>o.ref===c.id&&o.status!=='expirada')?orderTable(D.orders.filter(o=>o.ref===c.id)):form('/admin/bill',hidden(c.user,c.id,'busca'),'Cobrar pacote CarHunter'))+'<h2>Veículos da busca</h2>'+[{},...D.cars.filter(x=>x.caseId===c.id)].map(a=>form('/admin/car','<input type="hidden" name="caseId" value="'+c.id+'">'+inp('name','Veículo',a.name)+price('price','Preço',a.price)+inp('link','Link do anúncio',a.link,'url','')+select('status','Situação',['Selecionado','Descartado','Agendado','Vistoriado','Aprovado','Reprovado','Comprado'],a.status)+inp('notes','Notas ou motivo',a.notes,'text','')+(a.link?'<a href="'+esc(a.link)+'" target="_blank" rel="noopener noreferrer">Abrir anúncio</a>':''),a.id?'Atualizar':'Adicionar veículo',a.id)).join('')+visitTable(D.visits.filter(x=>x.caseId===c.id))
+ v.innerHTML+='<h2>'+client(c.user)+' • '+esc(c.wish)+'</h2><a class="minor" href="/contratos-admin?target='+encodeURIComponent(c.id)+'">Contrato CarHunter</a>'+ (D.orders.some(o=>o.ref===c.id&&o.status!=='expirada')?orderTable(D.orders.filter(o=>o.ref===c.id)):form('/admin/bill',hidden(c.user,c.id,'busca'),'Cobrar pacote CarHunter'))+'<h2>Veículos da busca</h2>'+[{},...D.cars.filter(x=>x.caseId===c.id)].map(a=>form('/admin/car','<input type="hidden" name="caseId" value="'+c.id+'">'+inp('name','Veículo',a.name)+price('price','Preço',a.price)+inp('link','Link do anúncio',a.link,'url','')+select('status','Situação',['Selecionado','Descartado','Agendado','Vistoriado','Aprovado','Reprovado','Comprado'],a.status)+inp('notes','Notas ou motivo',a.notes,'text','')+(a.link?'<a href="'+esc(a.link)+'" target="_blank" rel="noopener noreferrer">Abrir anúncio</a>':''),a.id?'Atualizar':'Adicionar veículo',a.id)).join('')+visitTable(D.visits.filter(x=>x.caseId===c.id))
  }
 }
 function hidden(user,ref,kind){return '<input type="hidden" name="user" value="'+user+'"><input type="hidden" name="ref" value="'+ref+'"><input type="hidden" name="kind" value="'+kind+'">'}
@@ -147,7 +147,7 @@ document.addEventListener('submit',async e=>{
  try{
  for(const k of ['price','travel','budget'])if(k in data)data[k]=data[k]===''?null:Math.round(Number(data[k])*100)
  if(path==='/admin/listing'){data.km=Number(data.km);data.year=Number(data.year);data.checked=!!data.checked}
- data.published=!!data.published;data.accepted=!!data.accepted
+ data.published=!!data.published;data.accepted=!!data.accepted;if(data.credit==='nenhuma')data.credit=''
  let result
  if(path==='/admin/listing/photo')result=await req(path+'?id='+data.id,null,data.file)
  else if(path==='/admin/upload'){let {file,type,parent,title}=data;result=await req(path+'?'+new URLSearchParams({type,parent,title,ext:file.name.split('.').pop().toLowerCase()}),null,file)}

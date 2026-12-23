@@ -2,7 +2,8 @@ import {identity} from './google.mjs'
 import {createLaudos} from './laudos.mjs'
 import http from 'node:http'
 import {spawn} from 'node:child_process'
-import {DatabaseSync} from 'node:sqlite'
+import {openVault} from './vault.mjs'
+import {createContracts} from './contratos.mjs'
 import {randomUUID as uid,randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto'
 import {mkdirSync,readFileSync,existsSync,createReadStream,statSync,unlinkSync,renameSync} from 'node:fs'
 import {open,unlink} from 'node:fs/promises'
@@ -18,7 +19,8 @@ function checkPort(port){if(!Number.isInteger(port)||port<1024||port>65535)throw
 if(live&&(!env.WOOVI_APP_ID||!env.INSPEC_API_TOKEN))throw Error('Configure as duas chaves antes de ativar o modo real.')
 const folder=(env.DATA_DIR||'./dados')+'/'+(live||catalog?'real':'teste')
 mkdirSync(folder,{recursive:true,mode:0o700})
-const db=new DatabaseSync(folder+'/db.sqlite')
+const vault=openVault(folder,{secure})
+const db=vault
 const run=(sql,...args)=>db.prepare(sql).run(...args),one=(s,...a)=>db.prepare(s).get(...a),all=(s,...a)=>db.prepare(s).all(...a)
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,hash TEXT,role TEXT,created INTEGER);
@@ -51,7 +53,8 @@ const prices=()=>Object.fromEntries(all('SELECT id,price FROM items').map(i=>[i.
 function bodyError(){check(false,'Requisição inválida')}
 async function read(q,max=65536){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>max)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
 function limit(k,n,t){let a=(limits.get(k)||[]).filter(i=>i>Date.now()-t);check(a.length<n,'Aguarde antes de tentar novamente.',429);limits.set(k,[...a,Date.now()])}
-const laudos=createLaudos({db,run,one,all,check,txt,folder,read:q=>read(q,1024*1024),ownerEmail})
+const contracts=createContracts({db,run,one,all,check,txt,read,prices,ownerEmail,vault})
+const laudos=createLaudos({db,run,one,all,check,txt,folder,read:q=>read(q,1024*1024),ownerEmail,vault,contracts})
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
 const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
 const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
@@ -114,7 +117,7 @@ async function settle(id,simulate=false){
 run("UPDATE orders SET status='revisão' WHERE status='consultando'")
 run("UPDATE orders SET status='verificar' WHERE status='gerando'")
 let busy=false
-if(live)setInterval(async()=>{if(busy)return;busy=true;try{
+if(live)setInterval(async()=>{if(busy||existsSync(folder+'/.maintenance'))return;busy=true;try{
  for(const {id} of all("SELECT id FROM orders WHERE status IN ('pendente','verificar') ORDER BY random() LIMIT 8"))await settle(id).catch(()=>{})
 }finally{busy=false}},45000).unref()
 const types={pdf:'application/pdf',mp4:'video/mp4',webm:'video/webm'}
@@ -124,6 +127,7 @@ async function upload(q,u){
  let owner=null
  if(type==='report'){let v=one('SELECT * FROM visits WHERE id=?',parent);check(v&&v.status==='Realizada'&&ext==='pdf'&&!laudos.job(v.id)&&!laudos.report(v.id),'Use a geração de laudos no painel. Upload avulso permitido apenas em vistorias antigas já realizadas.');owner=v.user}
  else check((type==='lesson'&&item(parent)?.kind==='course')||(type==='ebook'&&item(parent)?.kind==='ebook'&&ext==='pdf'),'Escolha o curso ou e-book correto')
+ if(owner){let n=0;const parts=[];for await(const c of q){n+=c.length;check(n<=10*1024*1024,'Limite de 10 MB para laudo');parts.push(c)}const b=Buffer.concat(parts);check(b.subarray(0,5).toString()==='%PDF-','PDF inválido');vault.fileWrite(id,b);run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',id,title,type,parent,owner,mime,Date.now());run("UPDATE visits SET report=? WHERE id=? AND status!='Liberada'",id,parent);return {id}}
  const f=await open(tmp,'wx',0o600)
  try{
  let length=0
@@ -141,25 +145,38 @@ function access(user,parent){
  const i=item(parent)
  return i&&(i.published&&i.price===0||one("SELECT id FROM orders WHERE user=? AND ref=? AND kind='produto' AND paid IS NOT NULL",user,parent))
 }
+function eligible(v){
+ if(!v?.report||!['Realizada','Liberada'].includes(v.status))return false
+ const report=laudos.report(v.id)
+ if(laudos.job(v.id)||contracts.visitState(v).exists){if(report?.status!=='finished'||!laudos.ready(v.id))return false}
+ if(v.caseId)return !!one("SELECT 1 FROM orders WHERE ref=? AND user=? AND kind='busca' AND paid IS NOT NULL",v.caseId,v.user)
+ const a=one('SELECT * FROM agreements WHERE visit=?',v.id)
+ if(!a)return !contracts.visitState(v).exists&&!!one("SELECT 1 FROM orders WHERE ref=? AND user=? AND kind='saldo' AND paid IS NOT NULL",v.id,v.user) // legacy only
+ const paid=all("SELECT kind,value FROM orders WHERE ref=? AND user=? AND paid IS NOT NULL",v.id,v.user),credit=a.credit?getOrder(a.credit)?.value||0:0
+ return paid.some(o=>o.kind==='sinal'&&o.value===a.deposit+a.travel)&&paid.some(o=>o.kind==='saldo'&&o.value===a.price-a.deposit-credit)
+}
 function serveFile(q,r,user,id){
  const f=one('SELECT * FROM files WHERE id=?',id)
- check(f&&(user.role==='admin'||(f.type==='report'?f.owner===user.id&&one("SELECT id FROM visits WHERE report=? AND status='Liberada'",id):access(user.id,f.parent))),'Acesso indisponível',403)
+ check(f&&(user.role==='admin'||(f.type==='report'?f.owner===user.id&&eligible(one("SELECT * FROM visits WHERE report=? AND status='Liberada'",id)):access(user.id,f.parent))),'Acesso indisponível',403)
+ if(f.type==='report'){const bytes=vault.fileRead(f.id);r.writeHead(200,{'Content-Type':'application/pdf','Content-Length':bytes.length,'Content-Disposition':'attachment; filename="inspecar-laudo.pdf"','Content-Security-Policy':"default-src 'none'; sandbox"});return r.end(bytes)}
  const path=folder+'/'+f.id,size=statSync(path).size
  let start=0,end=size-1,partial=q.headers.range
  if(partial){const m=/^bytes=(\d+)-(\d*)$/.exec(partial);check(m,'Intervalo inválido',416);start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;check(start<=end,'Intervalo inválido',416);r.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size)}
  r.writeHead(partial?206:200,{'Content-Type':f.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline; filename="inspecar.'+f.mime.split('/')[1]+'"'})
  createReadStream(path,{start,end}).on('error',()=>r.destroy()).pipe(r)
 }
-const assets={'/laudos':'laudos.html','/laudos.js':'laudos.js','/laudos.css':'laudos.css','/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
+const assets={'/assinar':'assinar.html','/assinar.js':'assinar.js','/assinar.css':'assinar.css','/contratos-admin':'contratos-admin.html','/contratos-admin.js':'contratos-admin.js','/laudos':'laudos.html','/laudos.js':'laudos.js','/laudos.css':'laudos.css','/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
 const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp',svg:'image/svg+xml',ico:'image/x-icon',png:'image/png',ttf:'font/ttf',json:'application/json',txt:'text/plain'}
 const server=http.createServer(async(q,r)=>{
  try{
  const send=data=>{r.setHeader('Content-Type','application/json');r.end(JSON.stringify(data))}
- r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Referrer-Policy','strict-origin-when-cross-origin')
+ r.setHeader('Cache-Control','no-store');r.setHeader('X-Content-Type-Options','nosniff');r.setHeader('X-Frame-Options','SAMEORIGIN');r.setHeader('Referrer-Policy','strict-origin-when-cross-origin');r.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+ if(secure)r.setHeader('Strict-Transport-Security','max-age=31536000')
  const url=new URL(q.url,base),path=url.pathname,post=q.method==='POST'
  check(q.headers.host===new URL(base).host&&(!post||q.headers.origin===base),'Origem inválida',403)
  check(post||q.method==='GET','Método inválido',405)
- if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1})
+ if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1,storage:'encrypted'})
+ if(secure&&existsSync(folder+'/.maintenance'))check(!post&&['/api/start','/admin','/contratos-admin','/assinar','/api/contracts/mine','/api/laudos/data','/api/listings'].includes(path),'Atualização em andamento. Tente novamente em instantes.',503)
  const cookie=name=>(q.headers.cookie||'').split(/;\s*/).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''
  const sid=digest(cookie('inspec_session')),session=sessions.get(sid)
  let me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
@@ -183,7 +200,7 @@ const server=http.createServer(async(q,r)=>{
  const reportPanel=path==='/laudos'||path==='/laudos.js'||path==='/laudos.css'
  if(reportPanel&&!owner&&!inspector)return notFound()
  if(inspector&&path==='/admin'&&!post){r.writeHead(303,{Location:'/laudos'});return r.end()}
- const restricted=path==='/admin'||path==='/admin.js'||path.startsWith('/admin/')
+ const restricted=path==='/admin'||path==='/admin.js'||path.startsWith('/admin/')||path==='/contratos-admin'||path==='/contratos-admin.js'
  if(!owner&&restricted)return notFound()
  if(!restricted&&!Object.hasOwn(assets,path)&&!['/api/','/foto/','/file/'].some(prefix=>path.startsWith(prefix)))return notFound()
  if(!post&&path==='/admin/'){r.writeHead(303,{Location:'/admin'});return r.end()}
@@ -200,9 +217,10 @@ const server=http.createServer(async(q,r)=>{
   limit('google:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),60,60000)
   const challenge=digest(cookie('inspec_google'))
   if(path==='/api/google/start'){
-   const token=salt(),nonce=salt()
+   const token=salt(),nonce=salt(),b=await read(q)
    challenges.delete(challenge)
-   challenges.set(digest(token),{nonce,until:Date.now()+600000})
+   const invite=b.invite?{token:txt(b.invite,43),role:txt(b.role,10)}:null
+   challenges.set(digest(token),{nonce,invite,until:Date.now()+600000})
    r.setHeader('Set-Cookie','inspec_google='+token+flags+'; Max-Age=600')
    return send({clientId:googleId,nonce})
   }
@@ -213,6 +231,8 @@ const server=http.createServer(async(q,r)=>{
   const user=await identity(body.credential,googleId,state.nonce).catch(()=>null)
   check(user,'Não foi possível confirmar sua conta Google.',401)
   const isOwner=user.email===ownerEmail
+  const invitation=state.invite?contracts.googleInvitation(state.invite.token,state.invite.role,user.email):null
+  if(invitation)check(!isOwner&&!laudos.isStaff(user.email),'Use a conta Google do comprador ou vendedor autorizado.',403)
   let row=one('SELECT u.id,u.role,u.email FROM users u JOIN google_accounts g ON g.user=u.id WHERE g.sub=?',user.sub)
   if(!row){
    if(isOwner){
@@ -220,16 +240,17 @@ const server=http.createServer(async(q,r)=>{
     check(row&&!one('SELECT 1 FROM google_accounts WHERE user=?',row.id),'Conta administrativa indisponível.',403)
    }else{
     check(!one('SELECT id FROM users WHERE email=?',user.email),'Conta já cadastrada. Entre com sua senha.',409)
-    row={id:uid(),role:'client',email:user.email}
+    row={id:uid(),role:state.invite?.role==='seller'?'seller':'client',email:user.email}
    }
    db.exec('BEGIN IMMEDIATE')
    try{
-    if(!isOwner)run("INSERT INTO users VALUES(?,?,?,NULL,'client',?)",row.id,user.name,user.email,Date.now())
+    if(!isOwner)run("INSERT INTO users VALUES(?,?,?,NULL,?,?)",row.id,user.name,user.email,row.role,Date.now())
     run('INSERT INTO google_accounts VALUES(?,?)',user.sub,row.id)
     db.exec('COMMIT')
    }catch(err){db.exec('ROLLBACK');throw err}
   }
-  check(isOwner?row.role==='admin':row.role==='client'&&row.email===user.email,'Conta não autorizada.',403)
+  check(isOwner?row.role==='admin':['client','seller'].includes(row.role)&&row.email===user.email,'Conta não autorizada.',403)
+  if(invitation)contracts.claim(state.invite.token,state.invite.role,row,true)
   return login(row,user.sub,user.email)
  }
  if(Object.hasOwn(assets,path)){
@@ -264,6 +285,8 @@ const server=http.createServer(async(q,r)=>{
  }
  if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
  check(me,'Entre na sua conta',401)
+ if(path.startsWith('/api/contracts/'))return await contracts.handle({q,r,url,path,post,me,owner,google:!!session.googleSub,send})
+ if(me.role==='seller'&&path!=='/api/me')return notFound()
  if(path.startsWith('/api/laudos/'))return await laudos.handle({q,r,url,path,post,me,owner,send})
  if(inspector)return notFound()
  if(path.startsWith('/file/'))return serveFile(q,r,me,path.slice(6))
@@ -282,10 +305,11 @@ const server=http.createServer(async(q,r)=>{
  const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
+ if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
  const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
- return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id).map(v=>({...v,...laudos.clientData(v.id)})),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
+ return send({orders,contracts:contracts.mine(me),visits:all("SELECT * FROM visits WHERE user=?",me.id).map(v=>({id:v.id,plate:v.plate,service:v.service,day:v.day,status:v.status,report:v.status==='Liberada'&&eligible(v)?v.report:null,...laudos.clientData(v.id),video:eligible(v)&&v.status==='Liberada'?laudos.clientData(v.id).video:'',newContract:contracts.visitState(v).buyer,paymentPending:!eligible(v)})),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
@@ -374,6 +398,7 @@ const server=http.createServer(async(q,r)=>{
  check(b.status==='Agendada'||(v?.status==='Realizada'&&!laudos.job(id)),'Finalize a vistoria pelo módulo Laudos após conferir contrato e checklist.')
  check(!v||(v.status!=='Realizada'||b.status==='Realizada'),'A vistoria já foi realizada')
  check(!laudos.job(id)||(!laudos.job(id).contract&&!laudos.report(id))||v?.day===b.day,'Data bloqueada após geração do contrato')
+ check(!v||!contracts.visitState(v).exists||v.day===b.day,'Data bloqueada após emissão de contrato')
  check(!v||(v.status!=='Liberada'&&v.user===user&&v.plate===plate(b.plate)&&v.service===b.service&&v.caseId===(b.caseId||'')),'Dados fixos da vistoria não podem mudar')
  check(['cautelar','completa'].includes(b.service)&&(!b.caseId||b.service==='completa'))
  run('INSERT INTO visits VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET status=excluded.status,day=excluded.day,notes=excluded.notes',id,user,plate(b.plate),b.service,b.day,String(b.notes||'').slice(0,1200),b.status,b.caseId||'')
@@ -388,42 +413,48 @@ const server=http.createServer(async(q,r)=>{
  check(['sinal','saldo','busca'].includes(b.kind))
  const prior=all("SELECT * FROM orders WHERE ref=? AND status!='expirada'",ref)
  check(!prior.some(x=>x.kind===b.kind),'Cobrança já registrada')
- let value=p.busca
+ const agreementV3=service==='busca'?contracts.by(ref,'busca'):contracts.by(ref,service)
+ const quote=agreementV3?JSON.parse(agreementV3.quote):null
+ if(secure&&(b.kind==='sinal'||b.kind==='busca'))check(agreementV3?.verified||!!laudos.job(ref)?.verified,'Emita e confira o contrato padronizado antes da cobrança.')
+ let value=quote?.price??p.busca
  if(service!=='busca'){
  check(b.kind!=='busca')
  const deposit=prior.find(x=>x.kind==='sinal')
  if(b.kind==='sinal'){
  check(target.status==='Agendada','Sinal apenas na reserva')
  check(b.accepted===true,'Confirme o aceite já coletado')
+ if(agreementV3)check(agreementV3.verified,'O contrato do comprador precisa estar assinado e conferido')
  const priorAgreement=one('SELECT * FROM agreements WHERE visit=?',ref)
  if(priorAgreement&&prior.some(x=>x.kind==='sinal'))check(false,'Reserva existente')
  if(priorAgreement)return send(await charge(client,'sinal',item(service).title+' • sinal',priorAgreement.deposit+priorAgreement.travel,target.plate,ref))
- const credit=one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída'",b.credit,client,target.plate)
- check(credit,'Selecione a consulta paga da mesma placa')
- check(!one('SELECT visit FROM agreements WHERE credit=?',credit.id),'Crédito já usado')
- const travel=money(b.travel);money(travel+p.sinal)
- check(p[service]>p.sinal+credit.value)
- run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',ref,credit.id,p[service],p.sinal,travel,txt(b.proof,500),Date.now())
- value=money(p.sinal+travel)
+ const credit=b.credit?one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída' AND paid IS NOT NULL",b.credit,client,target.plate):null
+ check(quote?(!b.credit||credit):credit,'Selecione a consulta paga da mesma placa')
+ if(credit)check(!one('SELECT visit FROM agreements WHERE credit=?',credit.id),'Crédito já usado')
+ const travel=money(b.travel),deposit=quote?8000:p.sinal,price=quote?.price??p[service];money(travel+deposit)
+ if(quote)check(quote.travel===travel&&quote.creditId===(credit?.id||null),'Valores devem coincidir com o contrato assinado')
+ check(price>deposit+(credit?.value||0))
+ run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',ref,credit?.id||null,price,deposit,travel,txt(b.proof,500),Date.now())
+ value=money(deposit+travel)
  }else{
  check(target.status==='Realizada'&&deposit?.paid,'Confirme a realização e o sinal')
  const a=one('SELECT * FROM agreements WHERE visit=?',ref)
- value=a.price-a.deposit-getOrder(a.credit).value
+ check(a,'Reserva não encontrada');value=a.price-a.deposit-(a.credit?getOrder(a.credit)?.value||0:0)
  }
- }else check(b.kind==='busca')
+ }else {check(b.kind==='busca');if(agreementV3)check(agreementV3.verified,'Contrato CarHunter precisa estar assinado e conferido')}
  return send(await charge(client,b.kind,item(service).title+' • '+b.kind,value,target.plate||'',ref))
  }
  if(path==='/admin/release'){
  const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)
  check(v?.report,'Anexe o laudo e confirme a realização')
  if(laudos.job(v.id))check(laudos.report(v.id)?.status==='finished'&&laudos.ready(v.id),'Contrato ou laudo pendente')
- check(one('SELECT id FROM orders WHERE ref=? AND kind=? AND paid IS NOT NULL',v.caseId||v.id,v.caseId?'busca':'saldo'),'Pagamento ainda não confirmado')
+ check(eligible(v),'Pagamento integral, documentos ou finalização ainda pendentes')
  run("UPDATE visits SET status='Liberada' WHERE id=?",v.id);return send({})
  }
  check(false,'Rota inexistente',404)
  }catch(e){if(!e.codeHTTP&&!live&&!secure)console.error(e);if(!r.headersSent){r.writeHead(e.codeHTTP||500,{'Content-Type':'application/json'});r.end(JSON.stringify({error:e.codeHTTP?e.message:'Operação não concluída. Verifique os dados.'}))}else r.destroy()}
 })
 db.exec('CREATE TABLE IF NOT EXISTS agreements(visit TEXT PRIMARY KEY,credit TEXT UNIQUE,price INTEGER,deposit INTEGER,travel INTEGER,proof TEXT,at INTEGER)')
+vault.activate()
 setInterval(()=>{const now=Date.now()
  for(const [key,s] of challenges)if(s.until<=now)challenges.delete(key)
  for(const [key,s] of sessions)if(s.until<=now)sessions.delete(key)
