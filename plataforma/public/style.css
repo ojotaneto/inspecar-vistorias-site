@@ -567,3 +567,24 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
 .team-portrait:not(.team-real) img{filter:brightness(1.14) contrast(.96)}
 @media screen and (max-width:960px){.team-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
 @media screen and (max-width:600px){.team-grid{gap:10px;margin-top:20px}.team-info{padding:12px 10px 14px}.team-info h3{font-size:1.05rem}.team-info p{font-size:.8rem}}
+
+/* Abertura comercial — variação 2 aprovada, sem foto principal */
+.commercial-cover{background:linear-gradient(112deg,#0a0b0c 45%,#191617 100%)}
+.commercial-cover .runway{display:grid;grid-template-columns:minmax(0,1.14fr) minmax(0,.86fr);align-items:center;gap:5%;padding:70px 0}
+.commercial-cover .lead{width:100%}
+.commercial-cover .lead h1{font-size:clamp(2.6rem,4.9vw,4.65rem)}
+.service-paths{display:grid;gap:14px;min-width:0}
+.service-path{background:#1b1c1f;border:1px solid #3e3e41;border-radius:16px;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:15px}
+.service-path:first-child{border-color:#78452f;background:linear-gradient(125deg,#261d19,#17191c)}
+.service-path h3{font-size:1.2rem;margin:0 0 7px}
+.service-path small{display:block;color:#afb1b5}
+.service-path strong{color:#f58a5d;font-size:1.55rem}
+.service-path:hover,.service-path:focus-visible{border-color:var(--brand-orange)}
+@media(max-width:960px){.commercial-cover .runway{gap:20px}.service-path{padding:19px}.service-path h3{font-size:1.04rem}}
+@media(max-width:760px){
+ .commercial-cover .runway{display:flex;align-items:stretch;padding:30px 0;gap:26px}
+ .commercial-cover .lead{display:flex;flex-direction:column}
+ .commercial-cover .lead h1{font-size:clamp(2rem,9vw,3.5rem)}
+ .commercial-cover .pair{margin:20px 0 0}
+ .service-path{padding:18px}
+}

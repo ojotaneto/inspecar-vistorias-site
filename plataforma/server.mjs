@@ -1,4 +1,5 @@
 import {identity} from './google.mjs'
+import {createLaudos} from './laudos.mjs'
 import http from 'node:http'
 import {spawn} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
@@ -48,8 +49,9 @@ const money=n=>{check(Number.isSafeInteger(n)&&n>=0&&n<=1000000000,'Valor invál
 const plate=x=>{let p=txt(x,10).toUpperCase().replace(/[ -]/g,'');check(/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(p),'Placa inválida');return p}
 const prices=()=>Object.fromEntries(all('SELECT id,price FROM items').map(i=>[i.id,i.price]))
 function bodyError(){check(false,'Requisição inválida')}
-async function read(q){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>65536)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
+async function read(q,max=65536){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>max)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
 function limit(k,n,t){let a=(limits.get(k)||[]).filter(i=>i>Date.now()-t);check(a.length<n,'Aguarde antes de tentar novamente.',429);limits.set(k,[...a,Date.now()])}
+const laudos=createLaudos({db,run,one,all,check,txt,folder,read:q=>read(q,1024*1024),ownerEmail})
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
 const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
 const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
@@ -120,7 +122,7 @@ async function upload(q,u){
  const id=uid(),path=folder+'/'+id,tmp=path+'.part',title=txt(u.get('title')),type=u.get('type'),ext=u.get('ext'),parent=u.get('parent'),mime=Object.hasOwn(types,ext)?types[ext]:null
  check(mime,'Formato não aceito')
  let owner=null
- if(type==='report'){let v=one('SELECT * FROM visits WHERE id=?',parent);check(v&&v.status!=='Liberada'&&ext==='pdf');owner=v.user}
+ if(type==='report'){let v=one('SELECT * FROM visits WHERE id=?',parent);check(v&&v.status==='Realizada'&&ext==='pdf'&&!laudos.job(v.id)&&!laudos.report(v.id),'Use a geração de laudos no painel. Upload avulso permitido apenas em vistorias antigas já realizadas.');owner=v.user}
  else check((type==='lesson'&&item(parent)?.kind==='course')||(type==='ebook'&&item(parent)?.kind==='ebook'&&ext==='pdf'),'Escolha o curso ou e-book correto')
  const f=await open(tmp,'wx',0o600)
  try{
@@ -148,7 +150,7 @@ function serveFile(q,r,user,id){
  r.writeHead(partial?206:200,{'Content-Type':f.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline; filename="inspecar.'+f.mime.split('/')[1]+'"'})
  createReadStream(path,{start,end}).on('error',()=>r.destroy()).pipe(r)
 }
-const assets={'/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
+const assets={'/laudos':'laudos.html','/laudos.js':'laudos.js','/laudos.css':'laudos.css','/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
 const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp',svg:'image/svg+xml',ico:'image/x-icon',png:'image/png',ttf:'font/ttf',json:'application/json',txt:'text/plain'}
 const server=http.createServer(async(q,r)=>{
  try{
@@ -176,6 +178,11 @@ const server=http.createServer(async(q,r)=>{
   r.setHeader('Content-Type','text/html; charset=utf-8')
   return r.end(readFileSync('./public/404.html'))
  }
+ const inspector=Boolean(me?.role==='client'&&session.googleSub&&session.email===me.email&&googleId&&laudos.isStaff(me.email)&&one('SELECT 1 FROM google_accounts WHERE sub=? AND user=?',session.googleSub,me.id))
+ if(inspector)me.role='inspector'
+ const reportPanel=path==='/laudos'||path==='/laudos.js'||path==='/laudos.css'
+ if(reportPanel&&!owner&&!inspector)return notFound()
+ if(inspector&&path==='/admin'&&!post){r.writeHead(303,{Location:'/laudos'});return r.end()}
  const restricted=path==='/admin'||path==='/admin.js'||path.startsWith('/admin/')
  if(!owner&&restricted)return notFound()
  if(!restricted&&!Object.hasOwn(assets,path)&&!['/api/','/foto/','/file/'].some(prefix=>path.startsWith(prefix)))return notFound()
@@ -186,7 +193,7 @@ const server=http.createServer(async(q,r)=>{
   sessions.delete(sid)
   sessions.set(digest(token),{id:row.id,googleSub,email,until:Date.now()+8*3600000})
   r.setHeader('Set-Cookie','inspec_session='+token+flags+'; Max-Age=28800')
-  return send({role:row.role})
+  return send({role:row.role==='client'&&googleSub&&laudos.isStaff(email)?'inspector':row.role})
  }
  if(post&&(path==='/api/google/start'||path==='/api/google')){
   check(googleId,'Login com Google ainda não configurado.',503)
@@ -257,6 +264,8 @@ const server=http.createServer(async(q,r)=>{
  }
  if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
  check(me,'Entre na sua conta',401)
+ if(path.startsWith('/api/laudos/'))return await laudos.handle({q,r,url,path,post,me,owner,send})
+ if(inspector)return notFound()
  if(path.startsWith('/file/'))return serveFile(q,r,me,path.slice(6))
  const admin=owner
  if(path.startsWith('/admin/'))check(admin,'Acesso restrito',403)
@@ -276,7 +285,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/admin/data')return send({live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
- return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
+ return send({orders,visits:all("SELECT id,plate,service,day,status,CASE WHEN status='Liberada' THEN report END report FROM visits WHERE user=?",me.id).map(v=>({...v,...laudos.clientData(v.id)})),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
@@ -362,10 +371,13 @@ const server=http.createServer(async(q,r)=>{
  const id=b.id||uid(),user=customer(b.user),v=one('SELECT * FROM visits WHERE id=?',id)
  if(b.caseId)check(one('SELECT id FROM cases WHERE id=? AND user=?',b.caseId,user),'A busca pertence a outro cliente')
  check(['Agendada','Realizada'].includes(b.status)&&/^\d{4}-\d\d-\d\d$/.test(b.day))
+ check(b.status==='Agendada'||(v?.status==='Realizada'&&!laudos.job(id)),'Finalize a vistoria pelo módulo Laudos após conferir contrato e checklist.')
  check(!v||(v.status!=='Realizada'||b.status==='Realizada'),'A vistoria já foi realizada')
+ check(!laudos.job(id)||(!laudos.job(id).contract&&!laudos.report(id))||v?.day===b.day,'Data bloqueada após geração do contrato')
  check(!v||(v.status!=='Liberada'&&v.user===user&&v.plate===plate(b.plate)&&v.service===b.service&&v.caseId===(b.caseId||'')),'Dados fixos da vistoria não podem mudar')
  check(['cautelar','completa'].includes(b.service)&&(!b.caseId||b.service==='completa'))
  run('INSERT INTO visits VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET status=excluded.status,day=excluded.day,notes=excluded.notes',id,user,plate(b.plate),b.service,b.day,String(b.notes||'').slice(0,1200),b.status,b.caseId||'')
+ if(b.status==='Agendada')laudos.prepare(id)
  return send({id})
  }
  if(path==='/admin/bill'){
@@ -404,6 +416,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/admin/release'){
  const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)
  check(v?.report,'Anexe o laudo e confirme a realização')
+ if(laudos.job(v.id))check(laudos.report(v.id)?.status==='finished'&&laudos.ready(v.id),'Contrato ou laudo pendente')
  check(one('SELECT id FROM orders WHERE ref=? AND kind=? AND paid IS NOT NULL',v.caseId||v.id,v.caseId?'busca':'saldo'),'Pagamento ainda não confirmado')
  run("UPDATE visits SET status='Liberada' WHERE id=?",v.id);return send({})
  }

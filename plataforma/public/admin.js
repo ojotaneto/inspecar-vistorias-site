@@ -60,7 +60,7 @@ async function go(t=tab,id=''){
  const result=await req('/admin/data')
  if(version!==generation)return
  D=result;tab=t;selected=id
- $('adminNav').innerHTML=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
+ $('adminNav').innerHTML=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a href="/laudos">Laudos, contratos e equipe</a><a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
  document.title=names[t]+' | Inspecar'
  $('page').innerHTML='<div class="line"><div class="label">'+(D.live?'Modo real • Woovi':D.catalog?'Catálogo • pagamentos desativados':'Simulação • sem dinheiro real')+'</div>'+button('Atualizar','go(tab,selected)')+'</div><h1>'+names[t]+'</h1><div id="view"></div>'
  for(const [i,key] of Object.keys(names).entries()){
@@ -110,10 +110,10 @@ function render(){
  }
  if(tab==='visits'){
  const x=D.visits.find(x=>x.id===selected)||{}
- v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',['Agendada','Realizada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
+ v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
  if(x.id&&x.status!=='Liberada'){
  const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
- v.innerHTML+='<h2>'+esc(x.plate)+' • '+client(x.user)+'</h2>'+fileList(x.id)+upload(x.id,'report')
+ v.innerHTML+='<h2>'+esc(x.plate)+' • '+client(x.user)+'</h2>'+fileList(x.id)+'<a class="minor" href="/laudos?vistoria='+x.id+'">Gerenciar contrato e laudo</a>'+ (x.status==='Realizada'&&!x.report?upload(x.id,'report'):'')
  if(!x.caseId){
  if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',D.orders.filter(o=>o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)]))+price('travel','Deslocamento',0)+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
  if(x.status==='Realizada'&&!orders.some(o=>o.kind==='saldo'))v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'saldo'),'Cobrar saldo')

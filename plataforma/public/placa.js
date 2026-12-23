@@ -140,7 +140,7 @@ async function googleButton(after){
    window.google.accounts.id.initialize({client_id:clientId,nonce,auto_select:false,ux_mode:'popup',callback:async({credential})=>{
     try{
      const result=await api('google',{credential})
-     if(result.role==='admin')return location.replace('/admin')
+     if(['admin','inspector'].includes(result.role))return location.replace('/admin')
      await setup()
      await googleAfter()
     }catch(e){showPanel('Acesso pelo Google','<p>'+clean(e.message)+'</p><button class="contact" onclick="location.reload()">Recarregar página</button>')}
@@ -189,7 +189,7 @@ const empty='<p class="empty">Nenhum registro até o momento.</p>'
 async function account(page='home'){
  if(!cfg)await setup()
  if(!cfg.me)return auth(()=>account(page))
- if(cfg.me.role==='admin'){location.href='/admin';return}
+ if(['admin','inspector'].includes(cfg.me.role)){location.href='/admin';return}
  profile=await api('me')
  if(page==='home'){
  showPanel('Olá, '+cfg.me.name+'!','<div class="portal">'+Object.entries(tabs).map(([id,[name,sub]])=>'<button data-page="'+id+'">'+name+'<small>'+sub+'</small></button>').join('')+'</div><button class="contact" id="out">Sair da conta</button>')
@@ -201,7 +201,7 @@ async function account(page='home'){
  if(page==='orders')show(profile.orders.map(row).join('')||placeholder('Seus pedidos e pagamentos aparecerão aqui.'))
  if(page==='history')show((profile.orders.filter(x=>x.kind==='placa').map(row).join('')||placeholder('Nenhuma consulta de placa nesta conta.'))+'<button class="cta" onclick="panel.close();location.hash=\'consulta\'">Consultar placa</button>')
  if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||placeholder('Você ainda não iniciou uma busca.','carhunter','Conhecer o CarHunter'))
- if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias'))
+ if(page==='docs')show(profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.contract?'<button class="contact" onclick="contractView(\''+v.id+'\')">Contrato e documentos</button>':'')+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+(v.video?'<a class="contact" target="_blank" rel="noopener noreferrer" href="'+clean(v.video)+'">Assistir à vistoria no YouTube</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias'))
  if(page==='learn'||page==='book')show(cfg.items.filter(i=>i.kind===(page==='learn'?'course':'ebook')).map(i=>'<button class="item" onclick="product(\''+i.id+'\')">'+clean(i.title)+'<small>'+(profile.available.includes(i.id)?'Abrir':!i.ready?'Em breve':realPrice(i.price))+'</small></button>').join('')||empty)
 
  if(page==='help'){
@@ -261,3 +261,17 @@ async function stock(){
 }
 stock()
 setup().catch(()=>{el('extras').innerHTML='<div class="empty">Não foi possível carregar os produtos. <button onclick="setup()">Tentar de novo</button></div>'})
+
+async function contractView(id){
+ if(!cfg?.me)return auth(()=>contractView(id))
+ if(cfg.me.role!=='client')return location.replace('/admin')
+ profile=await api('me')
+ const v=profile.visits.find(x=>x.id===id&&x.contract)
+ if(!v)return account('docs')
+ const base='/api/laudos/document?id='+encodeURIComponent(id)+'&kind='
+ showPanel('Contrato • '+v.plate,'<p>'+(v.verified?'Documentação conferida pela INSPECAR.':'Aguardando o contrato assinado e a conferência dos documentos pela INSPECAR.')+'</p><a class="contact" href="'+base+'original">Baixar contrato original (PDF)</a><a class="contact" href="https://assinador.iti.br/" target="_blank" rel="noopener noreferrer">Assinar pelo Gov.br</a><p>Use conta prata ou ouro. O cliente, a loja/vendedor e a INSPECAR devem assinar o mesmo PDF, preservando todas as assinaturas. Não imprima nem reconverta o arquivo.</p>'+(v.signed?'<a class="contact" href="'+base+'signed">Baixar PDF enviado</a>':'')+(!v.verified?'<form id="signedForm"><label>PDF final assinado<input type="file" required accept="application/pdf,.pdf" name="file"></label><button class="cta">Enviar PDF para conferência</button><p id="contractMsg" role="status"></p></form>':''),()=>account('docs'))
+ const f=el('signedForm')
+ if(f)f.onsubmit=async e=>{e.preventDefault();const file=f.elements.file.files[0],button=f.querySelector('button');button.disabled=true;try{const res=await fetch(base+'signed',{method:'POST',body:file});const j=await res.json();if(!res.ok)throw Error(j.error);await contractView(id)}catch(err){el('contractMsg').textContent=err.message;button.disabled=false}}
+}
+const linkedContract=new URLSearchParams(location.search).get('contrato')
+if(linkedContract&&/^[a-f0-9-]{36}$/.test(linkedContract))setup().then(()=>contractView(linkedContract)).catch(()=>{})
