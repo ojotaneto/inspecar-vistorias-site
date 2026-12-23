@@ -55,7 +55,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
  const summary=id=>{const j=job(id),r=report(id);return {assignee:j?.assignee||'',contract:!!j?.contract,verified:ready(id),required:j?.required?JSON.parse(j.required):[],documents:all('SELECT kind,hash,uploaded,actor FROM inspection_documents WHERE visit=?',id),report:r?{...r,checklist:JSON.parse(r.checklist),answers:JSON.parse(r.answers)}:null}}
  const detail=(id,owner)=>{const x=summary(id);if(!owner){delete x.documents;delete x.required}return x}
  const upload=async q=>{let n=0;const a=[];for await(const c of q){n+=c.length;check(n<=10*1024*1024,'Arquivo de até 10 MB');a.push(c)}const b=Buffer.concat(a);check(b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes(Buffer.from('%%EOF')),'Envie o PDF digital original');return b}
- function download(r,buf,name){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="'+name+'.pdf"','Content-Length':buf.length,'Cache-Control':'no-store'});r.end(buf)}
+ function download(r,buf,name,inline=false){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(inline?'inline':'attachment')+'; filename="'+name+'.pdf"','Content-Length':buf.length,'Cache-Control':'no-store'});r.end(buf)}
  async function handle({q,r,url,path,post,me,owner,send}){
  const actor=owner?ownerEmail:me?.email
  if(path==='/api/laudos/data'&&!post){
@@ -70,7 +70,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
  if(path==='/api/laudos/document'){
   const id=url.searchParams.get('id'),kind=url.searchParams.get('kind'),v=visit(id),j=job(id)
   check(v&&j?.contract&&(owner||(me?.role==='client'&&v.user===me.id&&['original','signed'].includes(kind))),'Documento indisponível',404)
-  if(!post){let b=kind==='original'?Buffer.from(one("SELECT bytes FROM inspection_documents WHERE visit=? AND kind='original'",id).bytes):one('SELECT bytes FROM inspection_documents WHERE visit=? AND kind=?',id,kind)?.bytes;check(b,'Documento não encontrado',404);return download(r,b,'inspecar-'+kind)}
+  if(!post){let b=kind==='original'?Buffer.from(one("SELECT bytes FROM inspection_documents WHERE visit=? AND kind='original'",id).bytes):one('SELECT bytes FROM inspection_documents WHERE visit=? AND kind=?',id,kind)?.bytes;check(b,'Documento não encontrado',404);return download(r,b,'inspecar-'+kind,kind==='original'&&url.searchParams.get('preview')==='1')}
   check(kind!=='original'&&JSON.parse(j.required).includes(kind)&&(!j.verified&&!report(id)),'Documentos bloqueados ou tipo inválido')
   const b=await upload(q)
   if(kind==='signed')check(b.includes(Buffer.from('/ByteRange'))&&b.includes(Buffer.from('/Contents')),'O PDF não contém campos de assinatura digital reconhecíveis. Envie o original assinado; a validade será conferida no ITI.')
@@ -95,12 +95,14 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail}){
   canOwner(owner);check(v.status==='Agendada'&&!current,'Atribuição bloqueada após início');const email=b.email?txt(b.email).toLowerCase():'';check(!email||isStaff(email),'Avaliador não autorizado');prepare(id);run('UPDATE inspection_jobs SET assignee=? WHERE visit=?',email,id);audit(id,actor,'atribuição',email||'Proprietário');return send({})
  }
  if(path==='/api/laudos/contract'){
-  canOwner(owner);check(v.status==='Agendada'&&!current&&!j?.verified&&!j?.contract,'Contrato já criado ou vistoria iniciada');const t=template('contract');check(t.approved,'Aprove o modelo de contrato antes de gerar')
+  canOwner(owner);check(v.status==='Agendada'&&!current&&!j?.verified&&!j?.contract,'Contrato já criado ou vistoria iniciada');const t=template('contract');check(t.approved,'O modelo de contrato está em rascunho. Revise e aprove em Modelos e checklists antes de gerar.')
   const customer=one('SELECT name FROM users WHERE id=?',v.user)
-  const vars={codigo:id,cliente:customer.name,cpf:txt(b.cpf,25),loja:txt(b.loja,150),documento_loja:txt(b.documento_loja,30),representante:txt(b.representante,150),cpf_representante:txt(b.cpf_representante,25),prestadora:txt(b.prestadora,180),veiculo:txt(b.veiculo,150),placa:v.plate,servico:v.service==='cautelar'?'Vistoria cautelar':'Vistoria mecânica completa',data:v.day,valor:txt(b.valor,500)}
+  check(customer?.name,'Cliente não encontrado nesta vistoria')
+  const field=(key,label,max)=>{const value=b[key];check(typeof value==='string'&&value.trim()&&value.length<=max,'Preencha corretamente: '+label+' (até '+max+' caracteres).');return value.trim()}
+  const vars={codigo:id,cliente:customer.name,cpf:field('cpf','CPF do cliente',25),loja:field('loja','Loja ou vendedor',150),documento_loja:field('documento_loja','CNPJ/CPF da loja ou vendedor',30),representante:field('representante','Representante que assinará',150),cpf_representante:field('cpf_representante','CPF do representante',25),prestadora:field('prestadora','Razão social e CNPJ/CPF da INSPECAR',180),veiculo:field('veiculo','Marca, modelo, ano e versão',150),placa:v.plate,servico:v.service==='cautelar'?'Vistoria cautelar':'Vistoria mecânica completa',data:v.day,valor:field('valor','Valor e condições contratadas',500)}
   const text=t.body.replace(/\{\{(\w+)\}\}/g,(m,k)=>Object.hasOwn(vars,k)?vars[k]:m);check(!text.includes('{{'),'Campo desconhecido no modelo')
   const req=['signed','validation','vehicle','representative'],bytes=pdf('Contrato de vistoria',text.split('\n'))
-  atomic(()=>{prepare(id);run('UPDATE inspection_jobs SET contract=?,contract_version=?,required=? WHERE visit=?',sha(bytes),t.version,JSON.stringify(req),id);run('INSERT INTO inspection_documents VALUES(?,?,?,?,?,?)',id,'original',bytes,sha(bytes),Date.now(),actor);audit(id,actor,'contrato gerado',sha(bytes))});return send({})
+  atomic(()=>{prepare(id);run('UPDATE inspection_jobs SET contract=?,contract_version=?,required=? WHERE visit=?',sha(bytes),t.version,JSON.stringify(req),id);run('INSERT INTO inspection_documents VALUES(?,?,?,?,?,?)',id,'original',bytes,sha(bytes),Date.now(),actor);audit(id,actor,'contrato gerado',sha(bytes))});return send({ok:true})
  }
  if(path==='/api/laudos/reset'){
   canOwner(owner);check(v.status==='Agendada'&&j?.contract&&!current,'Não é possível invalidar após início')
