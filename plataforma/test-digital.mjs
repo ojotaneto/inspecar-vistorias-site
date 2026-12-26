@@ -25,7 +25,7 @@ const create=async(kind,more={})=>{
  await dig(outsider,'open',body,403)
  return body
 }
-const form={name:'Teste Neto',phone:'81912345678',email:'buyer@example.org',cpf:'52998224725',plate:'ABC1D23',vehicle:'Modelo 2024',place:'Recife',sellerEmail:'seller@example.org',sellerName:'Teste',sellerPhone:'81912345678',sellerPhoneConfirm:'(81) 91234-5678',fuel:'Híbrido flex'}
+const form={name:'Teste Neto',phone:'81912345678',email:'buyer@example.org',cpf:'52998224725',plate:'ABC1D23',vehicle:'Modelo 2024',place:'Recife',sellerPhone:'81912345678',sellerPhoneConfirm:'(81) 91234-5678',fuel:'Híbrido flex'}
 const signDoc=(s,c,more={},status)=>dig(s,'sign',{id:c.id,hash:c.hash,accept:true,name:s===a?'Representante':form.name,cpf:s===a?'11144477735':form.cpf,...more},status)
 const get=async(s,id)=>(await s('/api/contracts/mine')).find(x=>x.id===id)
 const pay=async(id,kind,value)=>{
@@ -64,19 +64,46 @@ try{
  assert(c.body.includes('769,10'));assert(c.body.replaceAll(' ',' ').includes('Custos operacionais + deslocamento de R$ 100,00'));assert(!c.body.includes('endoscopia opcional'))
  await signDoc(outsider,c,{},404);await signDoc(buyer,c,{hash:'bad'},409)
  const inviteData={id,visit:v}
- await dig(buyer,'seller-invite',inviteData,409)
+ await dig(buyer,'seller-invite',inviteData,403)
  await dig(outsider,'seller-status',{id},404)
+ await a('/api/laudos/seller-invite',{id:v},409)
+ await a('/api/laudos/staff',{email:'inspector@example.org',name:'Teste',active:true})
+ const inspector=session()
+ await google(inspector,'inspector@example.org','inspector')
+ await inspector('/api/laudos/seller-invite',{id:v},404)
+ await a('/api/laudos/assign',{id:v,email:'inspector@example.org'})
  await signDoc(buyer,c);await signDoc(buyer,c,{},409)
  await signDoc(a,await get(a,id))
  const s=(await a('/api/contracts/admin')).find(x=>x.target===v&&x.kind==='vendedor')
- const shared=await dig(buyer,'seller-invite',inviteData)
+ await dig(buyer,'seller-invite',inviteData,403)
+ await buyer('/api/laudos/seller-invite',{id:v},404)
+ const shared=s.delivery
+ assert.match(shared.text,/Teste Neto/)
+ assert.match(shared.text,/Modelo 2024 · ABC1D23 · Híbrido flex/)
+ assert(!shared.text.includes(form.cpf))
+ assert(!JSON.stringify(await buyer('/api/me')).includes(shared.url))
+ assert.deepEqual((await inspector('/api/laudos/data')).visits.find(x=>x.id===v).delivery,shared)
+ assert.deepEqual(await inspector('/api/laudos/seller-invite',{id:v}),shared)
+ await a('/api/laudos/assign',{id:v,email:''})
+ await inspector('/api/laudos/seller-invite',{id:v},404)
+ await a('/api/laudos/start',{id:v},400)
  assert.equal(shared.phone,'5581912345678')
  assert.equal((await dig(buyer,'seller-status',{id}))[0].signed,false)
- const t=shared.url.split('#')[1]
- await google(seller,form.sellerEmail,'seller',t,'seller')
+ const t=shared.url.split('=')[1]
+ await buyer('/api/contracts/claim',{token:t,role:'seller'},403)
+ await google(session(),owner,'owner',t,'seller',403)
+ await google(session(),'inspector@example.org','inspector',t,'seller',403)
+ await google(session(),form.email,'buyer',t,'seller',403)
+ await google(seller,'seller@example.org','seller',t,'seller')
+ await seller('/api/contracts/claim',{token:t,role:'seller'})
+ await outsider('/api/contracts/claim',{token:t,role:'seller'},403)
+ await google(session(),'other@example.org','other',t,'seller',403)
  await signDoc(seller,await get(seller,s.id),{km:'50200',document:form.cpf,plugs:'on'})
  assert.equal((await dig(buyer,'seller-status',{id}))[0].signed,true)
- await dig(buyer,'seller-invite',inviteData,409)
+ await dig(buyer,'seller-invite',inviteData,403)
+ await a('/api/laudos/seller-invite',{id:v},409)
+ await seller('/api/contracts/claim',{token:t,role:'seller'},404)
+ assert.deepEqual((await get(a,s.id)).delivery,{signed:true})
  assert.equal((await get(a,s.id)).km,'50200')
  await a('/api/laudos/start',{id:v},400)
  await a('/admin/included-query',{id:v},409)
@@ -108,7 +135,7 @@ try{
  await pay(ch.id,'deslocamento',10000)
  const childVisit=(await buyer('/api/me')).visits.find(v=>v.newContract===ch.id)
  const auth=(await a('/api/contracts/admin')).find(x=>x.target===childVisit.id&&x.kind==='vendedor')
- const invite=(await a('/api/contracts/invite',{id:auth.id})).url.split('#')[1]
+ const invite=auth.delivery.url.split('=')[1]
  await seller('/api/contracts/claim',{role:'seller',token:invite})
  await signDoc(seller,await get(seller,auth.id),{km:'50200',document:form.cpf,plugs:'on'})
  for(let i=0;i<2;i++)assert.equal((await a('/admin/included-query',{id:childVisit.id})).status,'concluída')

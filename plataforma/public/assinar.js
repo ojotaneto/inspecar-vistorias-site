@@ -1,11 +1,17 @@
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
-const initial=new URLSearchParams(location.hash.slice(1)).get('novo'),invite=initial?'':location.hash.slice(1),selected=new URLSearchParams(location.search).get('id');let cfg,role,activeId
+const fragment=new URLSearchParams(location.hash.slice(1)),direct=fragment.get('vendedor')
+const initial=fragment.get('novo'),invite=initial?'':direct||location.hash.slice(1),selected=new URLSearchParams(location.search).get('id');let cfg,role,activeId
 const gov='https://assinador.iti.br/',names={original:'Documento original',buyer:'PDF assinado pelo comprador',company:'Contrato assinado pelas partes',seller:'Autorização assinada',validation:'Relatório de validação'}
 async function api(path,data){const r=await fetch(path,data===undefined?{cache:'no-store'}:{method:'POST',body:data instanceof File?data:JSON.stringify(data),cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||'Não foi possível concluir.');return j}
 const message=t=>$('message').textContent=t
-async function load(){cfg=await api('/api/start');$('sign-out').hidden=!cfg.me;if(invite){choose();return}if(!cfg.me){$('content').innerHTML='<div class="sig-card"><h2>Identifique-se</h2><p>Entre com o Google para continuar.</p><div class="sig-login" id="google-slot"></div><a class="sig-action secondary" href="/">Entrar pelo site</a></div>';await googleLogin();return}await list()}
-function choose(){$('content').innerHTML='<div class="sig-card"><h2>Eu sou:</h2><div class="sig-grid"><button class="sig-role" data-role="seller">Vendedor<small>Loja ou pessoa que está vendendo o veículo.</small></button><button class="sig-role" data-role="buyer">Quem está comprando o veículo<small>Contratante dos serviços da INSPECAR.</small></button></div><p class="sig-small">O link é pessoal e só funciona na conta autorizada.</p></div>';document.querySelectorAll('[data-role]').forEach(b=>b.onclick=()=>selectRole(b.dataset.role))}
-async function selectRole(value){role=value;message('');if(cfg.me){try{const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c]);return}catch(e){message(e.message+' Se necessário, saia e entre com a conta autorizada.')}}$('content').innerHTML='<div class="sig-card"><h2>'+ (role==='seller'?'Identificação do vendedor':'Identificação do comprador')+'</h2><p>Entre com a conta Google informada à INSPECAR. Use a mesma conta Google autorizada para o contrato.</p><div class="sig-login" id="google-slot"></div><button id="back" class="sig-action secondary">Voltar</button></div>';$('back').onclick=choose;await googleLogin()}
+async function load(){cfg=await api('/api/start');$('sign-out').hidden=!cfg.me;if(direct){
+ if(!cfg.me)return selectRole('seller')
+ $('content').innerHTML='<section class="sig-card"><h2>Autorização do vendedor</h2><p>Continuar com '+esc(cfg.me.email)+' para ler e assinar a autorização? Para usar outra conta Google, clique em Sair.</p><button id="open-seller" class="sig-action">Abrir como vendedor</button></section>'
+ $('open-seller').onclick=()=>selectRole('seller')
+ return
+}if(invite){choose();return}if(!cfg.me){$('content').innerHTML='<div class="sig-card"><h2>Identifique-se</h2><p>Entre com o Google para continuar.</p><div class="sig-login" id="google-slot"></div><a class="sig-action secondary" href="/">Entrar pelo site</a></div>';await googleLogin();return}await list()}
+function choose(){$('content').innerHTML='<div class="sig-card"><h2>Eu sou:</h2><div class="sig-grid"><button class="sig-role" data-role="seller">Vendedor<small>Loja ou pessoa que está vendendo o veículo.</small></button><button class="sig-role" data-role="buyer">Quem está comprando o veículo<small>Contratante dos serviços da INSPECAR.</small></button></div><p class="sig-small">O link é pessoal. Não o encaminhe a terceiros.</p></div>';document.querySelectorAll('[data-role]').forEach(b=>b.onclick=()=>selectRole(b.dataset.role))}
+async function selectRole(value){role=value;message('');if(cfg.me){try{const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c]);return}catch(e){message(e.message+' Se necessário, saia e entre com a conta autorizada.')}}$('content').innerHTML='<div class="sig-card"><h2>'+ (role==='seller'?'Identificação do vendedor':'Identificação do comprador')+'</h2><p>'+(role==='seller'?'Entre com sua conta Google para ler e assinar a autorização. O link ficará vinculado a essa conta.':'Entre com a conta Google do comprador.')+'</p><div class="sig-login" id="google-slot"></div><button id="back" class="sig-action secondary">Voltar</button></div>';$('back').onclick=direct?()=>location.href='/':choose;await googleLogin()}
 async function googleLogin(){const box=$('google-slot');let observer
  const retry=error=>{
   if(!box.isConnected)return
@@ -40,13 +46,13 @@ async function googleLogin(){const box=$('google-slot');let observer
 async function list(){if(initial)return intake();const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
 function url(c,stage){return '/api/contracts/document?id='+encodeURIComponent(c.id)+'&stage='+encodeURIComponent(stage)}
 function show(rows){message('');$('content').innerHTML=(rows.length?rows.map(c=>{if(c.digital)return card(c);const last=c.documents.some(d=>d.stage==='company')?'company':c.documents.some(d=>d.stage==='seller')?'seller':c.documents.some(d=>d.stage==='buyer')?'buyer':'original';const signing=c.next===c.role;return '<section class="sig-card"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinaturas conferidas':signing?'Aguardando sua assinatura':'Aguardando demais assinaturas ou conferência')+'</span></div><p>'+(c.role==='seller'?'Você tem acesso apenas à autorização do vendedor, não ao laudo nem aos pagamentos do comprador.':'O contrato fica disponível na sua conta. O laudo só será liberado após a quitação integral e a confirmação da finalização da vistoria pelo avaliador.')+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Baixar original</a>'+(last!=='original'?'<a class="sig-action secondary" href="'+url(c,last)+'">Baixar '+esc(names[last])+'</a>':'')+'</div>'+(signing?'<div class="sig-warn"><strong>Como assinar</strong><p>Baixe o PDF original, entre no portal Gov.br com conta prata ou ouro, posicione sua assinatura no espaço indicado e salve o PDF assinado sem imprimir ou converter. Envie o arquivo abaixo.</p><a class="sig-action" href="'+gov+'" target="_blank" rel="noopener noreferrer">Assinar no Gov.br</a></div><form data-id="'+esc(c.id)+'" data-stage="'+esc(c.role)+'"><label>PDF assinado<input name="file" type="file" accept=".pdf,application/pdf" required></label><button class="sig-action">Enviar assinatura para conferência</button></form>':'')+'</section>'}).join(''):'<div class="sig-card"><p>Nenhum documento disponível nesta conta.</p></div>')+'<div class="sig-actions"><a class="sig-action secondary" href="/assinar">Ver todos os meus contratos</a></div>';wire(rows);document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;try{await api(url({id:f.dataset.id},f.dataset.stage),f.file.files[0]);const all=await api('/api/contracts/mine');show(all.filter(c=>c.id===f.dataset.id));message('PDF recebido. A INSPECAR conferirá a assinatura no ITI.')}catch(err){message(err.message);btn.disabled=false}})}
-$('sign-out').onclick=async()=>{await api('/api/out',{});location.href=initial?'/assinar#novo='+initial:invite?'/assinar#'+invite:'/assinar'}
+$('sign-out').onclick=async()=>{await api('/api/out',{});location.href=initial?'/assinar#novo='+initial:invite?'/assinar#'+(direct?'vendedor=':'')+invite:'/assinar'}
 
 
 const money=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 async function digital(action,data){
  const path='/api/contracts/digital/'+action
- if(!['seller-invite','seller-status','generate'].includes(action))return api(path,data)
+ if(!['seller-status','generate'].includes(action))return api(path,data)
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000)
  try{
   const r=await fetch(path,{method:'POST',cache:'no-store',body:JSON.stringify(data),signal:controller.signal})
@@ -108,8 +114,8 @@ async function intake(){
  const fee=o.fee?'Custos operacionais + deslocamento':'Deslocamento'
  const summary=main?'Pagamento integral antecipado. '+(o.fee?fee+' de '+money(o.fee)+' por vistoria, cobrados em cada visita.':'O deslocamento será informado a cada vistoria.'):o.day.split('-').reverse().join('/')+' · '+fee+' de '+money(o.travel)+(child?'':'. Reserva de '+money(8000+o.travel)+' com o sinal de R$ 80,00. Total com a taxa incluída de '+money(o.price+o.travel)+'.')
  const car=field('plate','Placa','text','','maxlength="9"')+field('vehicle','Marca, modelo, versão e ano')+'<label>Combustível<select required name="fuel"><option value="">Selecione</option>'+o.fuels.map(f=>'<option>'+esc(f)+'</option>').join('')+'</select></label>'+field('place','Endereço da vistoria')+(child?'':'<label>Anúncio opcional<input type="url" name="link" placeholder="https://"></label>')
- const seller=field('sellerName','Nome ou loja')+field('sellerPhone','WhatsApp do vendedor com DDD','tel','','autocomplete="off"')+field('sellerPhoneConfirm','Digite novamente o WhatsApp do vendedor','tel','','autocomplete="off"')+field('sellerEmail','E-mail Google do vendedor','email')
- $('content').innerHTML='<section class="sig-card"><div class="sig-row"><h2>'+titles[o.kind]+'</h2><strong>'+(child?'Incluída no pacote':money(o.price))+'</strong></div><p>'+(o.fee?(main?'Pagamento integral antecipado.':o.day.split('-').reverse().join('/')+(child?'':' · Total com a taxa incluída de '+money(o.price+o.travel))):summary)+'</p>'+breakdown(o.kind,o)+'<form id="intake"><h3>Seus dados</h3><div class="sig-grid">'+field('name','Nome completo','text',cfg.me.name)+field('cpf','CPF','text','','inputmode="numeric"')+field('phone','Telefone com DDD','tel')+field('email','E-mail da conta Google','email',cfg.me.email,'readonly')+'</div>'+(main?'<h3>O que você procura?</h3><div class="sig-grid">'+field('wish','Modelos, anos e preferências')+field('budget','Orçamento em reais','number','','min="1" step="0.01"')+'</div>':'<h3>Veículo</h3><div class="sig-grid">'+car+'</div><p id="scope" aria-live="polite"></p><h3>Vendedor</h3><p>A vistoria só será realizada depois que o vendedor assinar a autorização da INSPECAR. Ele informará a quilometragem ao assinar.</p><div class="sig-grid">'+seller+'</div>')+
+ const seller=field('sellerPhone','WhatsApp do vendedor com DDD','tel','','autocomplete="off"')+field('sellerPhoneConfirm','Digite novamente o WhatsApp do vendedor','tel','','autocomplete="off"')
+ $('content').innerHTML='<section class="sig-card"><div class="sig-row"><h2>'+titles[o.kind]+'</h2><strong>'+(child?'Incluída no pacote':money(o.price))+'</strong></div><p>'+(o.fee?(main?'Pagamento integral antecipado.':o.day.split('-').reverse().join('/')+(child?'':' · Total com a taxa incluída de '+money(o.price+o.travel))):summary)+'</p>'+breakdown(o.kind,o)+'<form id="intake"><h3>Seus dados</h3><div class="sig-grid">'+field('name','Nome completo','text',cfg.me.name)+field('cpf','CPF','text','','inputmode="numeric"')+field('phone','Telefone com DDD','tel')+field('email','E-mail da conta Google','email',cfg.me.email,'readonly')+'</div>'+(main?'<h3>O que você procura?</h3><div class="sig-grid">'+field('wish','Modelos, anos e preferências')+field('budget','Orçamento em reais','number','','min="1" step="0.01"')+'</div>':'<h3>Veículo</h3><div class="sig-grid">'+car+'</div><p id="scope" aria-live="polite"></p><h3>Vendedor</h3><p>Nossa equipe enviará a autorização a este WhatsApp. Só poderemos vistoriar o carro após a assinatura do vendedor.</p><div class="sig-grid">'+seller+'</div>')+
  (main||child?'':'<section class="sig-warn"><h2>Consulta de placa · '+money(o.lookup)+'</h2><p>'+(mech?'Se consultar agora, descontamos o valor no saldo desta vistoria. Se preferir seguir sem consultar, faremos a consulta sem custo adicional.':'Na cautelar, a consulta é opcional e paga à parte. O valor não será descontado.')+'</p><div id="lookup"></div></section>')+
  '<p>O laudo só será liberado após o pagamento integral e a confirmação de conclusão pelo avaliador.</p><button type="submit" class="sig-action">'+(child?'Confirmar veículo e taxa':'Revisar contrato')+'</button></form></section>'
  const f=$('intake'),el=f.elements
@@ -155,20 +161,12 @@ async function intake(){
  })
 }
 function sellerPanel(rows){
- return rows.map(x=>'<section class="sig-warn"><strong>'+esc(x.plate)+' · '+(x.signed?'Autorização assinada pelo vendedor':'Aguardando assinatura do vendedor')+'</strong>'+(x.signed?'':'<p>A INSPECAR só poderá vistoriar o carro após a assinatura do vendedor. Envie o link pelo WhatsApp e confirme o envio na conversa.</p><button type="button" class="sig-action" data-share="'+esc(x.visit)+'">Enviar autorização pelo WhatsApp</button>')+'</section>').join('')
+ return rows.map(x=>'<section class="sig-warn"><strong>'+esc(x.plate)+' · '+(x.signed?'Autorização assinada pelo vendedor':'Aguardando assinatura do vendedor')+'</strong>'+(x.signed?'':'<p>A INSPECAR enviará a autorização diretamente ao vendedor. A vistoria depende da assinatura dele.</p>')+'</section>').join('')
 }
 let stopTracking=()=>{}
 function trackSellers(box,c){
  const area=box.querySelector('[data-sellers]')
  if(!area||!c.sellers?.some(x=>!x.signed))return
- function attach(){
-  area.querySelectorAll('[data-share]').forEach(btn=>bind(btn,async()=>{
-   const result=await digital('seller-invite',{id:c.id,visit:btn.dataset.share})
-   const text='Olá! Para autorizar a INSPECAR a vistoriar o veículo, abra o link, selecione Vendedor e assine com sua conta Google. '+location.origin+result.url
-   location.href='https://wa.me/'+result.phone+'?text='+encodeURIComponent(text)
-  }))
- }
- attach()
  let running=false,previous=JSON.stringify(c.sellers)
  const refresh=async()=>{
   if(!box.isConnected)return cleanup()
@@ -177,7 +175,7 @@ function trackSellers(box,c){
   try{
    const rows=await digital('seller-status',{id:c.id})
    if(JSON.stringify(rows)!==previous){
-    previous=JSON.stringify(rows);area.innerHTML=sellerPanel(rows);attach()
+    previous=JSON.stringify(rows);area.innerHTML=sellerPanel(rows)
    }
    if(rows.every(x=>x.signed))cleanup()
   }catch{cleanup();area.insertAdjacentHTML('beforeend','<p>Atualize a página para conferir a assinatura.</p>')}

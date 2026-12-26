@@ -1,6 +1,6 @@
 export const VISIT_FEE=10000
 const feeLabel='Custos operacionais + deslocamento'
-function whatsapp(value){
+export function whatsapp(value){
  const n=String(value??'').replace(/[ ().+-]/g,'')
  return /^55\d{10,11}$/.test(n)?n.slice(2):n
 }
@@ -21,7 +21,7 @@ function scope(fuel){
  if(/diesel/i.test(fuel))return 'Diesel. Endoscopia apenas pela abertura da tampa de óleo do motor, sem acesso à câmara de combustão.'
  return 'Endoscopia da câmara de combustão incluída quando autorizada e tecnicamente segura. Se houver risco na retirada das velas, registraremos o impedimento.'
 }
-export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,emailRE}){
+export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,queueSeller,closeDispatch}){
  db.exec(`
  CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,hash TEXT UNIQUE,email TEXT,expires INTEGER,offer TEXT,done INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS digital_docs(id TEXT PRIMARY KEY REFERENCES contracts_v3(id),body TEXT,meta TEXT);
@@ -123,9 +123,9 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   check(cpf(idn)&&/^\d{10,11}$/.test(phone)&&(!b.email||b.email===me.email),'Confira o CPF, o telefone com DDD e o e-mail Google.')
   const vars={'nome completo':name,'nome':name,CPF:idn,'telefone/e-mail':phone+' / '+me.email,'fundador ou representante autorizado':'Representante identificado no registro de assinatura','data da contratação':date,'data e local':local}
   const quote={fee:o.fee,price:o.price,mechanical:o.mechanical,travel:o.travel,credit:0,creditId:null}
-  function issue(kind,fields,meta,email=null,extra=''){
+  function issue(kind,fields,meta,extra=''){
    const id=uid(),body=approvedTemplate(kind,{...fields,'número do contrato':id,'código':id},quote)+extra+'\n\nAssinatura eletrônica na plataforma INSPECAR. '+consent
-   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,email,now(),JSON.stringify(quote))
+   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,null,now(),JSON.stringify(quote))
    run('INSERT INTO digital_docs VALUES(?,?,?)',id,body,JSON.stringify(meta))
    storeFile(id,'original',signaturePdf(labels[kind],body,[],id),me.id)
    event(id,me.id,'Gerado pelo link de contratação')
@@ -144,9 +144,9 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    if(parent)check(parent.buyer===me.id,'Conta diferente da busca',403)
    const p=plate(b.plate),vehicle=clean(b.vehicle),place=clean(b.place,220),fuel=b.fuel
    check(fuels.includes(fuel),'Informe o combustível')
-   const email=clean(b.sellerEmail,200).toLowerCase(),seller=clean(b.sellerName),contact=whatsapp(b.sellerPhone)
+   const contact=whatsapp(b.sellerPhone)
    check(contact&&contact===whatsapp(b.sellerPhoneConfirm),'Os números de WhatsApp do vendedor não coincidem. Digite o mesmo número com DDD nos dois campos.')
-   check(/^\d{10,11}$/.test(contact)&&emailRE.test(email)&&![me.email,ownerEmail].includes(email),'Confira o telefone e o e-mail Google do vendedor.')
+   check(/^\d{10,11}$/.test(contact),'Confira o WhatsApp do vendedor com DDD.')
    const link=!child&&b.link?clean(b.link,1500):''
    if(link)check(/^https?:\/\/[^\s]+$/i.test(link)&&!link.slice(8).includes('://')&&URL.canParse(link),'Informe um único link de anúncio.')
    const service=child?'completa':k,km='conforme autorização do vendedor',info='\n\nMotorização — '+fuel+'. '+(service==='completa'?scope(fuel):'')
@@ -156,12 +156,13 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
     check(o.price>8000+quote.credit,'Crédito incompatível com o preço do serviço.')
     check(cr||!one("SELECT 1 FROM orders WHERE user=? AND plate=? AND kind='placa' AND status IN ('gerando','pendente','verificar','consultando','revisão')",me.id,p),'Há uma consulta pendente. Confira o pagamento ou aguarde a expiração para evitar cobrança em duplicidade.',409)
    }
-   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada',?,NULL)",t,me.id,p,service,o.day,[vehicle,fuel,place,seller,contact,link].filter(Boolean).join(' · '),o.caseId)
+   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada',?,NULL)",t,me.id,p,service,o.day,[vehicle,fuel,place,contact,link].filter(Boolean).join(' · '),o.caseId)
    prepare(t)
-   const id=parent?.id||issue(k,{...vars,'marca, modelo, versão e ano':vehicle,placa:p,km,'nome e contato':seller+' · '+contact,'endereço e data':place+' · '+day},customer,null,info)
+   const id=parent?.id||issue(k,{...vars,'marca, modelo, versão e ano':vehicle,placa:p,km,'nome e contato':'WhatsApp '+contact,'endereço e data':place+' · '+day},customer,info)
    if(!child)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',t,quote.creditId,o.price,8000,o.travel,id,now())
    const declaration='conforme declaração eletrônica do vendedor'
-   issue('vendedor',{'marca, modelo, versão, ano':vehicle,placa:p,km,'nome ou razão social':seller,'identificação':declaration,'nome e CPF':declaration,nome:name,'local, data e hora':place+' · '+day,'cautelar, mecânica completa ou CarHunter':child?'CarHunter':labels[k],'data e local':local,'nome e identificação':declaration},{fuel,contact},email,info)
+   issue('vendedor',{'marca, modelo, versão, ano':vehicle,placa:p,km,'nome ou razão social':declaration,'identificação':declaration,'nome e CPF':declaration,nome:name,'local, data e hora':place+' · '+day,'cautelar, mecânica completa ou CarHunter':child?'CarHunter':labels[k],'data e local':local,'nome e identificação':declaration},{fuel,contact,vehicle},info)
+   if(child)queueSeller(t,me.id)
    return {id}
   })
  }
@@ -187,6 +188,8 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    const proof=list.map(x=>[({company:'INSPECAR',seller:'Vendedor',buyer:'Cliente'})[x.stage]+' · '+x.name+' · CPF '+x.cpf,x.email+' · '+x.at,x.km?'Vendedor '+x.document+' · '+x.km+' km':'',x.plugs?'Remoção de velas para endoscopia · '+x.plugs:'','SHA-256 do registro '+sha(JSON.stringify(x))].filter(Boolean).join('\n')).join('\n\n')
    const hash=storeFile(c.id,who,signaturePdf(labels[c.kind],d.body+'\n\nAssinaturas eletrônicas\nOriginal SHA-256 '+b.hash+'\n'+proof,[],c.id),me.id)
    event(c.id,me.id,'Assinatura eletrônica '+who,hash)
+   if(who==='seller')closeDispatch(c.id)
+   if(who==='buyer'&&c.kind!=='busca')queueSeller(c.target,me.id)
    if(who!=='buyer'){
     const report=storeFile(c.id,'validation',signaturePdf('Evidências de assinatura','PDF final SHA-256 '+hash+'\n'+list.map(x=>JSON.stringify(x,null,2)).join('\n'),[],c.id),me.id)
     run('UPDATE contracts_v3 SET verified=?,verified_by=?,proof=? WHERE id=?',now(),me.id,report,c.id)
@@ -226,22 +229,10 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   }
   const c=record(txt(b.id))
   check(c&&has(c.id)&&role(c,me,owner),'Contrato indisponível',404)
-  if(action==='seller-status'||action==='seller-invite'){
+  if(action==='seller-invite')check(false,'A INSPECAR envia a autorização diretamente ao vendedor.',403)
+  if(action==='seller-status'){
    check(role(c,me,owner)==='buyer','Acesso restrito',403)
-   const statuses=sellerStatus(c)
-   if(action==='seller-status')return send(statuses)
-   const visit=statuses.find(x=>x.visit===b.visit)
-   check(visit&&!visit.signed,'Autorização indisponível ou já assinada.',409)
-   const s=by(visit.visit,'vendedor')
-   const phone=JSON.parse(get(s.id).meta).contact
-   check(/^\d{10,11}$/.test(phone)&&s.seller_email,'Confira o cadastro do vendedor com a INSPECAR.')
-   limit('seller-invite:'+s.id,5,60000)
-   const raw=token()
-   atomic(()=>{
-    run("INSERT INTO contract_invites_v3(hash,contract,role,email,until) VALUES(?,?,'seller',?,?)",sha(raw),s.id,s.seller_email,now()+LIMIT)
-    event(s.id,me.id,'Convite de autorização gerado pelo comprador')
-   })
-   return send({phone:'55'+phone,url:'/assinar#'+raw})
+   return send(sellerStatus(c))
   }
   if(action==='sign'){sign(c,b,me,owner,q);return send({ok:true})}
   check(action==='pay'&&role(c,me,owner)==='buyer','Operação indisponível',403)

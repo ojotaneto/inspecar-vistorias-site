@@ -1,4 +1,4 @@
-import {digitalFlow,VISIT_FEE} from './digital.mjs'
+import {digitalFlow,VISIT_FEE,whatsapp} from './digital.mjs'
 import {randomUUID as uid,randomBytes,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 const templates=JSON.parse(readFileSync(new URL('./contratos-padrao.json',import.meta.url),'utf8'))
@@ -7,7 +7,6 @@ const company='INSPECAR, CNPJ 56.388.600/0001-23, endereço Av. Ulisses Montarro
 const labels={cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',busca:'CarHunter',vendedor:'Autorização do vendedor'}
 const br=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const roleName={buyer:'Comprador',seller:'Vendedor',company:'INSPECAR'}
-const emailRE=/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const keyRE=/^[A-Za-z0-9_-]{43}$/
 const validId=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/.test(x)
 const LIMIT=24*60*60*1000*7
@@ -97,6 +96,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  CREATE UNIQUE INDEX IF NOT EXISTS active_contract_v3 ON contracts_v3(target,kind) WHERE active=1;
  CREATE TABLE IF NOT EXISTS contract_files_v3(id TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),stage TEXT NOT NULL,storage TEXT NOT NULL UNIQUE,sha TEXT NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(contract,stage));
  CREATE TABLE IF NOT EXISTS contract_invites_v3(hash TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),role TEXT NOT NULL,email TEXT NOT NULL,until INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS seller_dispatch(contract TEXT PRIMARY KEY REFERENCES contracts_v3(id),raw TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS contract_events_v3(id TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),actor TEXT NOT NULL,event TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);
  `)
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}}
@@ -107,19 +107,73 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  const doc=(id,stage)=>one('SELECT * FROM contract_files_v3 WHERE contract=? AND stage=?',id,stage)
  const role=(c,me,owner)=>owner?'company':me?.role==='inspector'?null:c.kind==='vendedor'&&c.seller_user===me?.id?'seller':c.kind!=='vendedor'&&c.buyer===me?.id?'buyer':null
  const next=c=>c.verified?null:c.kind==='vendedor'?doc(c.id,'seller')?null:'seller':!doc(c.id,'buyer')?'buyer':!doc(c.id,'company')?'company':null
- const summary=(c,me,owner)=>({...digital.details(c,me,owner),id:c.id,target:c.target,kind:c.kind,title:labels[c.kind],role:role(c,me,owner),verified:!!c.verified,next:next(c),created:c.created,documents:files(c.id),...(owner?{sellerEmail:c.seller_email,quote:JSON.parse(c.quote),version:c.version}:{} )})
+ const summary=(c,me,owner)=>({...digital.details(c,me,owner),id:c.id,target:c.target,kind:c.kind,title:labels[c.kind],role:role(c,me,owner),verified:!!c.verified,next:next(c),created:c.created,documents:files(c.id),...(owner?{delivery:c.kind==='vendedor'?delivery(c):undefined,quote:JSON.parse(c.quote),version:c.version}:{} )})
  const contractForVisit=v=>v.caseId?by(v.caseId,'busca'):by(v.id,v.service)
  const visitState=v=>{const a=contractForVisit(v),s=by(v.id,'vendedor');return {exists:!!(a||s),ready:!!a?.verified&&!!s?.verified&&digital.ready(v,a,s),buyer:a?.id||null,seller:s?.id||null}}
+ // Only returned in owner and assigned inspector views. Pending URLs live in the encrypted vault.
+ function delivery(s){
+  if(!s)return null
+  if(doc(s.id,'seller')||s.verified)return {signed:true}
+  const v=one('SELECT * FROM visits WHERE id=?',s.target)
+  if(!v||v.status!=='Agendada'||v.user!==s.buyer)return null
+  const a=contractForVisit(v)
+  if(!a||a.buyer!==s.buyer||!doc(a.id,'buyer'))return {waiting:true}
+  const m=JSON.parse(one('SELECT meta FROM digital_docs WHERE id=?',s.id)?.meta||s.quote)
+  const phone=whatsapp(m.contact)
+  const raw=one('SELECT raw FROM seller_dispatch WHERE contract=?',s.id)?.raw
+  const valid=raw&&one("SELECT until FROM contract_invites_v3 WHERE hash=? AND contract=? AND role='seller' AND revoked=0 AND until>?",sha(raw),s.id,now())
+  const name=JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='buyer'",a.id)?.info||'{}').name||one('SELECT name FROM users WHERE id=?',s.buyer).name
+  const vehicle=m.vehicle||(m.fuel?v.notes?.split(' · ')[0]:'')
+  const car=[vehicle,v.plate,m.fuel].filter(Boolean).join(' · ')
+  const text='Olá! Somos da INSPECAR. '+name+' contratou uma vistoria do veículo '+car+'. Para autorizar nossa equipe a realizar a vistoria, abra o link, entre com sua conta Google e assine a autorização eletronicamente. Obrigado!\n'
+  return {phone:/^\d{10,11}$/.test(phone)?'55'+phone:'',text,url:valid?'/assinar#vendedor='+raw:null}
+ }
+ function closeDispatch(id){
+  run("UPDATE contract_invites_v3 SET revoked=1 WHERE contract=? AND role='seller'",id)
+  run("DELETE FROM seller_dispatch WHERE contract=?",id)
+ }
+ function queueSeller(visit,actor,renew=false){
+  const s=by(visit,'vendedor'),d=delivery(s)
+  check(d&&!d.waiting&&!d.signed,'Aguarde a assinatura do cliente ou confira se o vendedor já assinou.',409)
+  if(!renew&&d.url)return d
+  const raw=token()
+  run("UPDATE contract_invites_v3 SET revoked=1 WHERE contract=? AND role='seller'",s.id)
+  run("INSERT INTO contract_invites_v3(hash,contract,role,email,until) VALUES(?,?,'seller','',?)",sha(raw),s.id,now()+LIMIT)
+  run('INSERT OR REPLACE INTO seller_dispatch VALUES(?,?)',s.id,raw)
+  event(s.id,actor,'Autorização preparada para envio pela INSPECAR')
+  return {...d,url:'/assinar#vendedor='+raw}
+ }
+ function resend(visit,actor){
+  limit('seller-invite:'+visit,5,60000)
+  return atomic(()=>queueSeller(visit,actor))
+ }
  function invitation(raw,claimed){
   check(typeof raw==='string'&&keyRE.test(raw)&&['buyer','seller'].includes(claimed),'Convite inválido ou expirado',404)
   const i=one('SELECT * FROM contract_invites_v3 WHERE hash=? AND revoked=0 AND until>?',sha(raw),now()),c=i&&record(i.contract)
   check(c&&i.role===claimed,'Convite inválido ou expirado',404)
   return {i,c}
  }
- function googleInvitation(raw,claimed,email){const {i,c}=invitation(raw,claimed);check(i.email===email,'Entre com a conta Google autorizada para este convite.',403);check(email!==ownerEmail,'Use a conta da parte autorizada.',403);return {i,c}}
- function claim(raw,claimed,me,google){const {i,c}=invitation(raw,claimed);check(me&&me.role!=='admin'&&me.role!=='inspector'&&me.email===i.email,'Conta não autorizada para este convite',403)
+ function googleInvitation(raw,claimed,email){
+  const {i,c}=invitation(raw,claimed)
+  check(email!==ownerEmail,'Use a conta da parte autorizada.',403)
+  if(claimed==='seller'){
+   check(c.kind==='vendedor'&&!c.verified&&!doc(c.id,'seller'),'Esta autorização já foi assinada.',409)
+   check(email!==one('SELECT email FROM users WHERE id=?',c.buyer).email,'O comprador não pode assinar pelo vendedor.',403)
+   if(c.seller_user)check(email===one('SELECT email FROM users WHERE id=?',c.seller_user).email,'Este convite já está vinculado a outro vendedor.',403)
+   if(!i.email){
+    const d=delivery(c)
+    check(d?.url==='/assinar#vendedor='+raw,'Convite expirado ou indisponível.',404)
+    return {i,c}
+   }
+  }
+  check(i.email===email,'Confira a conta Google ou solicite um novo link à INSPECAR.',403)
+  return {i,c}
+ }
+ function claim(raw,claimed,me,google){
+  check(me&&me.role!=='admin'&&me.role!=='inspector','Conta não autorizada para este convite',403)
+  const {c}=googleInvitation(raw,claimed,me.email)
   if(claimed==='buyer')check(c.buyer===me.id,'Convite reservado a outro comprador',403)
-  else {check(google,'Entre com Google para vincular o vendedor.',403);check(!c.seller_user||c.seller_user===me.id,'Convite já vinculado a outro vendedor',403);if(!c.seller_user)atomic(()=>{run('UPDATE contracts_v3 SET seller_user=? WHERE id=? AND seller_user IS NULL',me.id,c.id);event(c.id,me.id,'vendedor vinculado')})}
+  else {check(me.id!==c.buyer&&google,'Entre com Google para vincular o vendedor.',403);check(!c.seller_user||c.seller_user===me.id,'Convite já vinculado a outro vendedor',403);if(!c.seller_user)atomic(()=>{run('UPDATE contracts_v3 SET seller_user=? WHERE id=? AND seller_user IS NULL',me.id,c.id);event(c.id,me.id,'vendedor vinculado')})}
   return summary(record(c.id),me,false)
  }
  const ownerRows=()=>all('SELECT * FROM contracts_v3 WHERE active=1 ORDER BY created DESC').map(c=>summary(c,null,true))
@@ -161,25 +215,27 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   const quote=previousQuote?JSON.parse(previousQuote.quote):{fee:VISIT_FEE,price:kind==='case'?amount(p.busca,'CarHunter'):v.caseId?0:amount(p[v.service],'vistoria'),mechanical:amount(p.completa,'vistoria mecânica'),travel:kind==='visit'?VISIT_FEE:0,credit:0,creditId:null}
   if(v&&!v.caseId&&!previousQuote&&b.credit){check(v.service==='completa','Consulta separada na cautelar');const cr=one("SELECT * FROM orders WHERE id=? AND user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL",b.credit,person.id,v.plate);check(cr&&!one('SELECT 1 FROM agreements WHERE credit=? AND visit<>?',cr.id,target),'Consulta não disponível');quote.credit=cr.value;quote.creditId=cr.id}
   if(v&&!v.caseId){check(quote.price>8000+quote.credit,'Valor incompatível com sinal e consulta');const previous=one('SELECT * FROM agreements WHERE visit=?',target);if(previous)check(previous.price===quote.price&&previous.deposit===8000&&previous.travel===quote.travel&&previous.credit===quote.creditId,'Valores diferentes da reserva anterior. Confira a cobrança existente.')}
-  const create=(k,vars,q,sellerEmail=null)=>{
+  const create=(k,vars,q)=>{
    check(!by(target,k),'Contrato já gerado para este registro')
    const id=uid(),version=1,body=approvedTemplate(k,{...vars,'número do contrato':id,'código':id},q)
-   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,?,?,?)',id,target,k,person.id,sellerEmail,version,now(),JSON.stringify(q))
+   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,?,?,?)',id,target,k,person.id,null,version,now(),JSON.stringify(q))
    storeFile(id,'original',signaturePdf(labels[k],body,k==='vendedor'?['seller']:['buyer','company'],id),me.id)
    event(id,me.id,'gerado','Modelo aprovado · 23/12/2026')
    return id
   }
   return atomic(()=>{
    if(kind==='case')return {buyer:create('busca',{...buyerVars,'modelos, versões, anos, faixa de preço, quilometragem e demais preferências acordadas':c.wish+' | Orçamento: '+br(c.budget)},quote)}
-   const sellerName=field(b,'sellerName','Nome ou razão social do vendedor',150),sellerDoc=field(b,'sellerDoc','CPF/CNPJ do vendedor',30),sellerRep=field(b,'sellerRep','Representante do vendedor',150),sellerRepCpf=field(b,'sellerRepCpf','CPF do representante',25),sellerEmail=field(b,'sellerEmail','E-mail Google do vendedor',200).toLowerCase()
-   check(emailRE.test(sellerEmail)&&sellerEmail!==person.email&&sellerEmail!==ownerEmail,'Informe uma conta Google própria do vendedor, diferente da do comprador e do proprietário.')
+   const contact=whatsapp(b.sellerPhone)
+   check(/^\d{10,11}$/.test(contact)&&contact===whatsapp(b.sellerPhoneConfirm),'Confira o WhatsApp do vendedor nos dois campos.')
+   const declaration='conforme identificação na assinatura do vendedor'
    const vehicle=field(b,'vehicle','Marca, modelo, versão e ano',150),km=field(b,'km','Quilometragem informada pelo vendedor',80),place=field(b,'place','Local do atendimento',220)
-   const sellerVars={'marca, modelo, versão, ano':vehicle,'placa':v.plate,'km':km,'nome ou razão social':sellerName,'identificação':sellerDoc,'nome e CPF':sellerRep+' — CPF '+sellerRepCpf,'nome':person.name,'local, data e hora':place+' · '+v.day,'cautelar, mecânica completa ou CarHunter':v.caseId?'CarHunter':labels[v.service],'data e local':d+', Jaboatão dos Guararapes - PE','nome e identificação':sellerRep+' — '+sellerRepCpf}
+   const sellerVars={'marca, modelo, versão, ano':vehicle,'placa':v.plate,'km':km,'nome ou razão social':declaration,'identificação':declaration,'nome e CPF':declaration,'nome':person.name,'local, data e hora':place+' · '+v.day,'cautelar, mecânica completa ou CarHunter':v.caseId?'CarHunter':labels[v.service],'data e local':d+', Jaboatão dos Guararapes - PE','nome e identificação':declaration}
    const existingBuyer=!v.caseId?by(target,v.service):null
    if(existingBuyer)check(JSON.stringify(quote)===existingBuyer.quote,'Valores diferentes do contrato do comprador existente.')
-   const existingSeller=by(target,'vendedor');if(existingSeller)check(existingSeller.seller_email===sellerEmail,'O e-mail precisa coincidir com a autorização existente.')
-   const buyer=v.caseId?null:existingBuyer?.id||create(v.service,{...buyerVars,'marca, modelo, versão e ano':vehicle,'placa':v.plate,'km':km,'nome e contato':sellerName+' · '+sellerEmail,'endereço e data':place+' · '+v.day},quote)
-   const seller=existingSeller?.id||create('vendedor',sellerVars,quote,sellerEmail)
+   const existingSeller=by(target,'vendedor')
+   const buyer=v.caseId?null:existingBuyer?.id||create(v.service,{...buyerVars,'marca, modelo, versão e ano':vehicle,'placa':v.plate,'km':km,'nome e contato':'WhatsApp '+contact,'endereço e data':place+' · '+v.day},quote)
+   const seller=existingSeller?.id||create('vendedor',sellerVars,{...quote,vehicle,contact})
+   if(v.caseId&&doc(by(v.caseId,'busca')?.id||'','buyer'))queueSeller(target,me.id)
    return {buyer,seller}
   })
  }
@@ -188,7 +244,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   const b=Buffer.concat(arr);check(b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes(Buffer.from('%%EOF')),'Envie o PDF original');return b
  }
  function download(r,b,name){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="'+name+'.pdf"','Content-Length':b.length,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; sandbox"});r.end(b)}
- const digital=digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,live,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,emailRE,templates})
+ const digital=digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,live,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,queueSeller,closeDispatch,templates})
  async function handle({q,r,url,path,post,me,owner,google,send}){
   const auth=()=>check(me&&me.role!=='inspector','Entre na sua conta',401),admin=()=>check(owner,'Página não encontrada',404)
   if(path.startsWith('/api/contracts/digital/')){auth();return digital.handle({path,q,me,owner,post,send})}
@@ -205,7 +261,10 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
    if(stage!=='validation')check(bytes.includes(Buffer.from('/ByteRange'))&&bytes.includes(Buffer.from('/Contents')),'Envie o PDF com assinatura digital, sem imprimir ou converter')
    return atomic(()=>{const fresh=record(id);check(fresh&&!fresh.verified&&!doc(id,stage)&&((stage==='validation'&&owner&&next(fresh)===null)||next(fresh)===who),'Etapa alterada',409)
     if(stage!=='validation'){const prev=doc(id,stage==='company'?'buyer':'original');check(prev&&sha(bytes)!==prev.sha,'O PDF enviado é igual ao anterior')}
-    const hash=storeFile(id,stage,bytes,me.id);event(id,me.id,'arquivo recebido',stage+' '+hash);return send({ok:true})})
+    const hash=storeFile(id,stage,bytes,me.id);event(id,me.id,'arquivo recebido',stage+' '+hash)
+    if(stage==='seller')closeDispatch(id)
+    if(stage==='buyer'&&c.kind!=='busca'&&by(c.target,'vendedor'))queueSeller(c.target,me.id)
+    return send({ok:true})})
   }
   check(post,'Página não encontrada',404)
   const b=await read(q);auth()
@@ -214,7 +273,11 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   if(path==='/api/contracts/generate')return send(generate(b,me))
   const id=field(b,'id','contrato',80),c=record(id);check(c,'Contrato indisponível',404)
   if(path==='/api/contracts/invite'){
-   const r=c.kind==='vendedor'?'seller':'buyer',email=r==='seller'?c.seller_email:one('SELECT email FROM users WHERE id=?',c.buyer).email,raw=token()
+   if(c.kind==='vendedor'){
+    limit('seller-invite:'+c.target,5,60000)
+    return send({...atomic(()=>queueSeller(c.target,me.id,true)),role:'seller',expires:now()+LIMIT})
+   }
+   const r='buyer',email=one('SELECT email FROM users WHERE id=?',c.buyer).email,raw=token()
    atomic(()=>{run('UPDATE contract_invites_v3 SET revoked=1 WHERE contract=? AND role=?',id,r);run('INSERT INTO contract_invites_v3(hash,contract,role,email,until) VALUES(?,?,?,?,?)',sha(raw),id,r,email,now()+LIMIT);event(id,me.id,'convite emitido',r)})
    return send({url:'/assinar#'+raw,role:r,expires:now()+LIMIT})
   }
@@ -228,9 +291,9 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   }
   if(path==='/api/contracts/revoke'){
    check(!c.verified&&!one('SELECT 1 FROM structured_reports WHERE visit=?',c.target)&&!(c.kind==='busca'&&one('SELECT 1 FROM visits v JOIN structured_reports r ON r.visit=v.id WHERE v.caseId=?',c.target)),'Não é possível revogar após validação ou início')
-   atomic(()=>{run('UPDATE contracts_v3 SET active=0 WHERE id=?',id);run('UPDATE contract_invites_v3 SET revoked=1 WHERE contract=?',id);event(id,me.id,'revogado',field(b,'reason','motivo',500))});return send({ok:true})
+   atomic(()=>{run('UPDATE contracts_v3 SET active=0 WHERE id=?',id);run('UPDATE contract_invites_v3 SET revoked=1 WHERE contract=?',id);closeDispatch(id);event(id,me.id,'revogado',field(b,'reason','motivo',500))});return send({ok:true})
   }
   check(false,'Página não encontrada',404)
  }
- return {digitalTarget:digital.target,targets:digital.targets,extras:digital.extras,handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
+ return {resend,staffDelivery:id=>delivery(by(id,'vendedor')),digitalTarget:digital.target,targets:digital.targets,extras:digital.extras,handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
 }
