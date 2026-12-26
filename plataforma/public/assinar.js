@@ -81,11 +81,16 @@ async function intake(){
  const fee=o.fee?'Custos operacionais + deslocamento':'Deslocamento'
  const summary=main?'Pagamento integral antecipado. '+(o.fee?fee+' de '+money(o.fee)+' por vistoria, cobrados em cada visita.':'O deslocamento será informado a cada vistoria.'):o.day.split('-').reverse().join('/')+' · '+fee+' de '+money(o.travel)+(child?'':'. Reserva de '+money(8000+o.travel)+' com o sinal de R$ 80,00. Total com a taxa incluída de '+money(o.price+o.travel)+'.')
  const car=field('plate','Placa','text','','maxlength="9"')+field('vehicle','Marca, modelo, versão e ano')+'<label>Combustível<select required name="fuel"><option value="">Selecione</option>'+o.fuels.map(f=>'<option>'+esc(f)+'</option>').join('')+'</select></label>'+field('place','Endereço da vistoria')+(child?'':'<label>Anúncio opcional<input type="url" name="link" placeholder="https://"></label>')
- const seller=field('sellerName','Nome ou loja')+field('sellerPhone','Telefone com DDD','tel')+field('sellerEmail','E-mail Google do vendedor','email')
- $('content').innerHTML='<section class="sig-card"><div class="sig-row"><h2>'+titles[o.kind]+'</h2><strong>'+(child?'Incluída no pacote':money(o.price))+'</strong></div><p>'+(o.fee?(main?'Pagamento integral antecipado.':o.day.split('-').reverse().join('/')+(child?'':' · Total com a taxa incluída de '+money(o.price+o.travel))):summary)+'</p>'+breakdown(o.kind,o)+'<form id="intake"><h3>Seus dados</h3><div class="sig-grid">'+field('name','Nome completo','text',cfg.me.name)+field('cpf','CPF','text','','inputmode="numeric"')+field('phone','Telefone com DDD','tel')+field('email','E-mail da conta Google','email',cfg.me.email,'readonly')+'</div>'+(main?'<h3>O que você procura?</h3><div class="sig-grid">'+field('wish','Modelos, anos e preferências')+field('budget','Orçamento em reais','number','','min="1" step="0.01"')+'</div>':'<h3>Veículo</h3><div class="sig-grid">'+car+'</div><p id="scope" aria-live="polite"></p><h3>Vendedor</h3><p>A quilometragem será informada pelo vendedor ao assinar a autorização.</p><div class="sig-grid">'+seller+'</div>')+
+ const seller=field('sellerName','Nome ou loja')+field('sellerPhone','WhatsApp do vendedor com DDD','tel','','autocomplete="off"')+field('sellerPhoneConfirm','Digite novamente o WhatsApp do vendedor','tel','','autocomplete="off"')+field('sellerEmail','E-mail Google do vendedor','email')
+ $('content').innerHTML='<section class="sig-card"><div class="sig-row"><h2>'+titles[o.kind]+'</h2><strong>'+(child?'Incluída no pacote':money(o.price))+'</strong></div><p>'+(o.fee?(main?'Pagamento integral antecipado.':o.day.split('-').reverse().join('/')+(child?'':' · Total com a taxa incluída de '+money(o.price+o.travel))):summary)+'</p>'+breakdown(o.kind,o)+'<form id="intake"><h3>Seus dados</h3><div class="sig-grid">'+field('name','Nome completo','text',cfg.me.name)+field('cpf','CPF','text','','inputmode="numeric"')+field('phone','Telefone com DDD','tel')+field('email','E-mail da conta Google','email',cfg.me.email,'readonly')+'</div>'+(main?'<h3>O que você procura?</h3><div class="sig-grid">'+field('wish','Modelos, anos e preferências')+field('budget','Orçamento em reais','number','','min="1" step="0.01"')+'</div>':'<h3>Veículo</h3><div class="sig-grid">'+car+'</div><p id="scope" aria-live="polite"></p><h3>Vendedor</h3><p>A vistoria só será realizada depois que o vendedor assinar a autorização da INSPECAR. Ele informará a quilometragem ao assinar.</p><div class="sig-grid">'+seller+'</div>')+
  (main||child?'':'<section class="sig-warn"><h2>Consulta de placa · '+money(o.lookup)+'</h2><p>'+(mech?'Se consultar agora, descontamos o valor no saldo desta vistoria. Se preferir seguir sem consultar, faremos a consulta sem custo adicional.':'Na cautelar, a consulta é opcional e paga à parte. O valor não será descontado.')+'</p><div id="lookup"></div></section>')+
  '<p>O laudo só será liberado após o pagamento integral e a confirmação de conclusão pelo avaliador.</p><button type="submit" class="sig-action">'+(child?'Confirmar veículo e taxa':'Revisar contrato')+'</button></form></section>'
  const f=$('intake'),el=f.elements
+ if(!main){
+  const phone=v=>v.replace(/[ ().+-]/g,'').replace(/^55(?=\d{10,11}$)/,'')
+  const validate=()=>el.sellerPhoneConfirm.setCustomValidity(phone(el.sellerPhone.value)===phone(el.sellerPhoneConfirm.value)?'':'Os números do vendedor não coincidem. Confira o DDD e o número.')
+  el.sellerPhone.oninput=el.sellerPhoneConfirm.oninput=validate
+ }
  if(!main&&o.kind!=='cautelar')el.fuel.onchange=()=>{
   const v=el.fuel.value
   $('scope').textContent=!v?'':/diesel/i.test(v)?'No diesel, a endoscopia é feita somente pela abertura da tampa de óleo do motor. Não examinamos a câmara de combustão.':v==='Elétrico'?'Endoscopia não se aplica ao elétrico.':'Endoscopia da câmara de combustão incluída quando autorizada e tecnicamente segura.'
@@ -122,17 +127,54 @@ async function intake(){
   location.replace('/assinar?id='+encodeURIComponent(result.id))
  })
 }
+function sellerPanel(rows){
+ return rows.map(x=>'<section class="sig-warn"><strong>'+esc(x.plate)+' · '+(x.signed?'Autorização assinada pelo vendedor':'Aguardando assinatura do vendedor')+'</strong>'+(x.signed?'':'<p>A INSPECAR só poderá vistoriar o carro após a assinatura do vendedor. Envie o link pelo WhatsApp e confirme o envio na conversa.</p><button type="button" class="sig-action" data-share="'+esc(x.visit)+'">Enviar autorização pelo WhatsApp</button>')+'</section>').join('')
+}
+let stopTracking=()=>{}
+function trackSellers(box,c){
+ const area=box.querySelector('[data-sellers]')
+ if(!area||!c.sellers?.some(x=>!x.signed))return
+ function attach(){
+  area.querySelectorAll('[data-share]').forEach(btn=>bind(btn,async()=>{
+   const result=await digital('seller-invite',{id:c.id,visit:btn.dataset.share})
+   const text='Olá! Para autorizar a INSPECAR a vistoriar o veículo, abra o link, selecione Vendedor e assine com sua conta Google. '+location.origin+result.url
+   location.href='https://wa.me/'+result.phone+'?text='+encodeURIComponent(text)
+  }))
+ }
+ attach()
+ let running=false,previous=JSON.stringify(c.sellers)
+ const refresh=async()=>{
+  if(!box.isConnected)return cleanup()
+  if(document.hidden||running)return
+  running=true
+  try{
+   const rows=await digital('seller-status',{id:c.id})
+   if(JSON.stringify(rows)!==previous){
+    previous=JSON.stringify(rows);area.innerHTML=sellerPanel(rows);attach()
+   }
+   if(rows.every(x=>x.signed))cleanup()
+  }catch{cleanup();area.insertAdjacentHTML('beforeend','<p>Atualize a página para conferir a assinatura.</p>')}
+  finally{running=false}
+ }
+ const timer=setInterval(refresh,20000)
+ const cleanup=()=>{clearInterval(timer);document.removeEventListener('visibilitychange',refresh)}
+ document.addEventListener('visibilitychange',refresh)
+ const old=stopTracking
+ stopTracking=()=>{old();cleanup()}
+}
 function card(c){
  const last=c.documents.filter(x=>!['validation','original'].includes(x.stage)).at(-1)
  const signing=c.next===c.role
  const seller=c.role==='seller'
  const form=signing?'<form data-sign="'+c.id+'"><div class="sig-grid">'+field('name','Nome completo de quem assina','text',c.customer||'',c.customer?'readonly':'')+field('cpf','CPF de quem assina')+(seller?field('document','CPF ou CNPJ do vendedor')+field('km','Quilometragem exibida','number','','min="0" step="1"'):'')+'</div>'+(c.plugs?'<label class="sig-check"><input type="checkbox" name="plugs">Autorizo a retirada das velas para endoscopia, somente se houver condições técnicas seguras.</label>':'')+'<label class="sig-check"><input type="checkbox" name="accept" required><span>'+esc(c.consent)+'</span></label><p><a href="/politica-de-privacidade.html" target="_blank" rel="noopener noreferrer">Política de Privacidade</a></p><button type="submit" class="sig-action">Assinar eletronicamente</button></form>':''
  const bills=c.dues.map(x=>'<div class="sig-warn"><h3>'+esc(x.label)+' · '+money(x.value)+'</h3>'+(cfg.catalog?'Pagamentos indisponíveis. Fale com a INSPECAR.':x.order?orderView(x.order):'<div class="sig-actions"><button class="sig-action" data-pay="pix" data-ref="'+x.ref+'">Pagar com Pix</button>'+(x.card?'<button class="sig-action secondary" data-pay="card" data-ref="'+x.ref+'">Cartão · '+money(x.card)+' em até 12x</button></div><p>Taxa incluída de '+money(x.card-x.value)+'. Confira os juros das parcelas no Mercado Pago antes de confirmar.</p>':'</div>'))+'</div>').join('')
- return '<section class="sig-card" data-contract="'+c.id+'"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinado':signing?'Sua assinatura':'Aguardando '+(c.next==='company'?'a INSPECAR':'o cliente'))+'</span></div>'+(c.role==='buyer'?'<p>O laudo só será liberado após a quitação integral e a confirmação de conclusão pelo avaliador.</p>':'')+breakdown(c.kind,c.breakdown)+bills+'<details '+(signing?'open':'')+'><summary>Ler documento</summary><div class="sig-body">'+esc(c.body)+'</div></details><p class="sig-small">SHA-256 · '+esc(c.hash)+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Original em PDF</a>'+(last?'<a class="sig-action secondary" href="'+url(c,last.stage)+'">Cópia assinada</a>':'')+'</div>'+form+(c.verified?'':'<a class="sig-action secondary" href="/assinar?id='+c.id+'">Atualizar situação</a>')+'</section>'
+ return '<section class="sig-card" data-contract="'+c.id+'"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinado':signing?'Sua assinatura':'Aguardando '+(c.next==='company'?'a INSPECAR':'o cliente'))+'</span></div>'+(c.role==='buyer'?'<p>O laudo só será liberado após a quitação integral e a confirmação de conclusão pelo avaliador.</p>':'')+'<div data-sellers aria-live="polite">'+sellerPanel(c.sellers||[])+'</div>'+breakdown(c.kind,c.breakdown)+bills+'<details '+(signing?'open':'')+'><summary>Ler documento</summary><div class="sig-body">'+esc(c.body)+'</div></details><p class="sig-small">SHA-256 · '+esc(c.hash)+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Original em PDF</a>'+(last?'<a class="sig-action secondary" href="'+url(c,last.stage)+'">Cópia assinada</a>':'')+'</div>'+form+(c.verified?'':'<a class="sig-action secondary" href="/assinar?id='+c.id+'">Atualizar situação</a>')+'</section>'
 }
 function wire(rows){
+ stopTracking();stopTracking=()=>{}
  document.querySelectorAll('[data-contract]').forEach(box=>{
   const c=rows.find(x=>x.id===box.dataset.contract)
+  trackSellers(box,c)
   const reload=()=>location.replace('/assinar?id='+c.id)
   const f=box.querySelector('[data-sign]')
   if(f)submitForm(f,async b=>{await digital('sign',{...b,accept:b.accept==='on',hash:c.hash,id:c.id});reload()})
