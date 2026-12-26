@@ -4,7 +4,7 @@ import http from 'node:http'
 import {spawn} from 'node:child_process'
 import {openVault} from './vault.mjs'
 import {createContracts} from './contratos.mjs'
-import {randomUUID as uid,randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto'
+import {randomUUID as uid,randomBytes,createHash} from 'node:crypto'
 import {mkdirSync,readFileSync,existsSync,createReadStream,statSync,unlinkSync,renameSync} from 'node:fs'
 import {open,unlink} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
@@ -39,7 +39,7 @@ const storeEnabled=()=>one('SELECT enabled FROM store_settings WHERE id=1')?.ena
 const defaults=[
  ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',499,'ebook'],['app','App INSPEC',1990,'app']]
 for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
-const salt=()=>randomBytes(24).toString('hex'),hash=(p,s=salt())=>s+':'+scryptSync(p,s,64).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
+const salt=()=>randomBytes(24).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
 const googleId=env.GOOGLE_CLIENT_ID||'',ownerEmail=(env.ADMIN_GOOGLE_EMAIL||'').toLowerCase()
 const challenges=new Map()
 db.exec('CREATE TABLE IF NOT EXISTS google_accounts(sub TEXT PRIMARY KEY,user TEXT UNIQUE NOT NULL REFERENCES users(id))')
@@ -179,7 +179,8 @@ const server=http.createServer(async(q,r)=>{
  if(secure&&existsSync(folder+'/.maintenance'))check(!post&&['/api/start','/admin','/contratos-admin','/assinar','/api/contracts/mine','/api/laudos/data','/api/listings'].includes(path),'Atualização em andamento. Tente novamente em instantes.',503)
  const cookie=name=>(q.headers.cookie||'').split(/;\s*/).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''
  const sid=digest(cookie('inspec_session')),session=sessions.get(sid)
- let me=session&&session.until>Date.now()?one('SELECT id,name,email,role FROM users WHERE id=?',session.id):null
+ let me=session?.googleSub&&session.until>Date.now()&&googleId?one('SELECT u.id,u.name,u.email,u.role FROM users u JOIN google_accounts g ON g.user=u.id WHERE u.id=? AND g.sub=?',session.id,session.googleSub):null
+ if(me&&me.role!=='admin'&&me.email!==session.email)me=null
  const owner=Boolean(me?.role==='admin'&&googleId&&ownerEmail&&session.googleSub&&session.email===ownerEmail&&
    one('SELECT 1 FROM google_accounts WHERE sub=? AND user=?',session.googleSub,me.id))
  if(me?.role==='admin'){
@@ -205,7 +206,8 @@ const server=http.createServer(async(q,r)=>{
  if(!restricted&&!Object.hasOwn(assets,path)&&!['/api/','/foto/','/file/'].some(prefix=>path.startsWith(prefix)))return notFound()
  if(!post&&path==='/admin/'){r.writeHead(303,{Location:'/admin'});return r.end()}
  const flags='; Path=/; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
- function login(row,googleSub=null,email=null){
+ function login(row,googleSub,email){
+  check(googleId&&googleSub&&email,'Use o login com Google.',403)
   const token=salt()
   sessions.delete(sid)
   sessions.set(digest(token),{id:row.id,googleSub,email,until:Date.now()+8*3600000})
@@ -239,12 +241,20 @@ const server=http.createServer(async(q,r)=>{
     row=one("SELECT id,role FROM users WHERE email='admin@inspecar.local' AND role='admin'")
     check(row&&!one('SELECT 1 FROM google_accounts WHERE user=?',row.id),'Conta administrativa indisponível.',403)
    }else{
-    check(!one('SELECT id FROM users WHERE email=?',user.email),'Conta já cadastrada. Entre com sua senha.',409)
-    row={id:uid(),role:state.invite?.role==='seller'?'seller':'client',email:user.email}
+    const existing=one('SELECT id,role,email,hash FROM users WHERE email=?',user.email)
+    if(existing){
+     // A different sub must never replace an existing Google identity.
+     check(existing.role==='client'&&existing.hash&&!one('SELECT 1 FROM google_accounts WHERE user=?',existing.id)&&user.emailAuthority,
+       'Conta já cadastrada. Fale com a INSPECAR para confirmar seu acesso pelo Google.',409)
+     row={id:existing.id,role:existing.role,email:existing.email}
+    }else{
+     row={id:uid(),role:state.invite?.role==='seller'?'seller':'client',email:user.email,newAccount:true}
+    }
    }
+   // Retain existing IDs and historical records; only verified Google identity can create the binding.
    db.exec('BEGIN IMMEDIATE')
    try{
-    if(!isOwner)run("INSERT INTO users VALUES(?,?,?,NULL,?,?)",row.id,user.name,user.email,row.role,Date.now())
+    if(row.newAccount)run("INSERT INTO users VALUES(?,?,?,NULL,?,?)",row.id,user.name,user.email,row.role,Date.now())
     run('INSERT INTO google_accounts VALUES(?,?)',user.sub,row.id)
     db.exec('COMMIT')
    }catch(err){db.exec('ROLLBACK');throw err}
@@ -272,17 +282,7 @@ const server=http.createServer(async(q,r)=>{
  }
  if(path==='/api/listings'&&!post)return send(storeEnabled()?listCars(false):[])
  if(path==='/api/start')return send({me,live,catalog,storeEnabled:storeEnabled(),google:!!googleId,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
- if(post&&path==='/api/auth'){
- limit('auth:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),30,60000)
- const b=await read(q),email=txt(b.email).toLowerCase(),password=txt(b.password,128)
- check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&password.length>=8,'Use e-mail válido e senha de 8 caracteres ou mais')
- check(email!==ownerEmail&&email!=='admin@inspecar.local','Use o login com Google.',403)
- let row=one('SELECT * FROM users WHERE email=?',email)
- if(b.register){check(!row,'E-mail já cadastrado');run('INSERT INTO users VALUES(?,?,?,?,?,?)',uid(),txt(b.name,90),email,hash(password),'client',Date.now());row=one('SELECT * FROM users WHERE email=?',email)}
- check(row?.role==='client'&&row.hash&&timingSafeEqual(Buffer.from(row.hash),Buffer.from(hash(password,row.hash.split(':')[0]))),'E-mail ou senha inválidos',401)
- return login(row)
-
- }
+ if(path==='/api/auth')return notFound()
  if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
  check(me,'Entre na sua conta',401)
  if(path.startsWith('/api/contracts/'))return await contracts.handle({q,r,url,path,post,me,owner,google:!!session.googleSub,send})

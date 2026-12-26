@@ -5,7 +5,7 @@ INSPECAR | Plataforma local para Windows
 2. Abra INICIAR.cmd. Mantenha a janela aberta. Não é preciso instalar pacotes.
 3. Abra http://127.0.0.1:3030/ e escolha Minha conta.
 4. Para o painel, configure o login Google conforme README.md e use uma origem autorizada.
-   Não existe senha administrativa. Para testar como cliente, crie uma conta com e-mail e senha.
+   O login é exclusivamente com Google, inclusive nos testes de cliente. Configure a origem de teste.
 5. Feche o terminal para parar. Os dados ficam na pasta dados. Com o servidor parado,
    copie a pasta inteira para backup. Não envie a pasta dados nem o .env para terceiros.
 
@@ -69,5 +69,5 @@ reais e cria outra base com outro acesso inicial. Preços e uploads de teste nã
 Para voltar à simulação, restaure MODE=test e reinicie. Não guarde chaves no ZIP.
 
 Antes do lançamento público, planeje integração de contas com a INSPEC, HTTPS,
-recuperação de senha, revisão de permissões, monitoramento, retenção de dados,
+recuperação de acesso Google, revisão de permissões, monitoramento, retenção de dados,
 análise de arquivos, backups e homologação dos pagamentos e resultados reais.

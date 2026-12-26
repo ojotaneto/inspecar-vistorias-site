@@ -28,8 +28,8 @@ try{
   const res=await fetch(base+path,{redirect:'manual'})
   assert.equal(res.status,404);assert.equal(res.headers.get('location'),null);assert.equal(await res.text(),missing)
  }
- await a('/api/auth',{email:'admin@inspecar.local',password:pass},403)
- await a('/api/auth',{email:owner,password:pass,register:true,name:'Fake'},403)
+ await a('/api/auth',{email:'admin@inspecar.local',password:pass},404)
+ await a('/api/auth',{email:owner,password:pass,register:true,name:'Fake'},404)
  const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
  async function token(req,extra={}){
   const {nonce}=await req('/api/google/start',{})
@@ -58,7 +58,7 @@ try{
  await a('/admin/data',null,404)
  await a('/api/google',{credential:await token(a)})
  console.log('OK • Google simulado, conta exclusiva, assinatura, nonce, expiração, senha antiga, rotas e logout')
- for(const [req,email] of [[c,'a@example.org'],[x,'b@example.org']])await req('/api/auth',{register:true,email,name:'Teste',password:pass})
+ for(const [req,email,sub] of [[c,'a@example.org','client-a'],[x,'b@example.org','client-b']])await req('/api/google',{credential:await token(req,{email,sub})})
  assert.equal(await c('/admin',null,404),missing)
  await c('/admin/data',null,404)
  const toggle=(enabled,req=a,status=200)=>req('/admin/store',{enabled},status)

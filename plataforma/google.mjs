@@ -29,5 +29,5 @@ export async function identity(token,clientId,nonce){
    (c.nbf!==undefined&&(!Number.isSafeInteger(c.nbf)||c.nbf>now))||
    typeof c.sub!=='string'||!c.sub||c.sub.length>255||
    typeof c.email!=='string'||c.email.length>200||!/^\S+@[^@\s]+\.[^@\s]+$/.test(c.email))return null
- return {sub:c.sub,email:c.email.toLowerCase(),name:typeof c.name==='string'&&c.name.trim()?c.name.trim().slice(0,90):'Cliente'}
+ return {sub:c.sub,email:c.email.toLowerCase(),emailAuthority:c.email.toLowerCase().endsWith('@gmail.com')||(typeof c.hd==='string'&&c.hd.length>0),name:typeof c.name==='string'&&c.name.trim()?c.name.trim().slice(0,90):'Cliente'}
 }

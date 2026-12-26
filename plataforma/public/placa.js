@@ -123,50 +123,58 @@ async function api(path,b){
  return data
 }
 window.onunhandledrejection=e=>showPanel('Não foi possível concluir','<p>'+clean(e.reason instanceof TypeError?'Confira sua conexão e tente novamente.':e.reason.message)+'</p><button class="contact" onclick="location.reload()">Atualizar</button>')
-let googleReady,googleAfter
-async function googleButton(after){
- const box=el('googleButton')
- googleAfter=after
- try{
-  if(!googleReady)googleReady=(async()=>{
-   const {clientId,nonce}=await api('google/start',{})
-   await new Promise((resolve,reject)=>{
-    const script=document.createElement('script')
-    script.src='https://accounts.google.com/gsi/client'
-    script.async=true
-    script.onload=resolve;script.onerror=reject
-    document.head.appendChild(script)
-   })
-   window.google.accounts.id.initialize({client_id:clientId,nonce,auto_select:false,ux_mode:'popup',callback:async({credential})=>{
-    try{
-     const result=await api('google',{credential})
-     if(['admin','inspector'].includes(result.role))return location.replace('/admin')
-     await setup()
-     await googleAfter()
-    }catch(e){showPanel('Acesso pelo Google','<p>'+clean(e.message)+'</p><button class="contact" onclick="location.reload()">Recarregar página</button>')}
-   }})
-  })()
-  await googleReady
-  if(!box.isConnected)return
-  box.textContent=''
-  window.google.accounts.id.renderButton(box,{theme:'outline',type:'standard',size:'large',shape:'pill',text:'signin_with',logo_alignment:'left',locale:'pt-BR',width:Math.min(300,Math.floor(box.clientWidth))})
- }catch{box.textContent='Google indisponível. Recarregue a página para tentar de novo.'}
+let googleLibrary,googleGeneration=0,googleChallengeQueue=Promise.resolve()
+function loadGoogle(){
+ if(window.google?.accounts?.id)return Promise.resolve()
+ if(!googleLibrary)googleLibrary=new Promise((resolve,reject)=>{
+  const script=document.createElement('script')
+  script.src='https://accounts.google.com/gsi/client'
+  script.async=true
+  script.onload=resolve
+  script.onerror=()=>{script.remove();reject(Error('Google indisponível.'))}
+  document.head.appendChild(script)
+ }).catch(e=>{googleLibrary=null;throw e})
+ return googleLibrary
 }
-function auth(after,register=false){
- showPanel(register?'Criar conta':'Entrar na Inspecar',(cfg?.google?'<div id="googleButton" role="status">Carregando Google…</div><p class="or">ou use seu e-mail</p>':'')+'<form class="pad" id="loginForm">'+(register?'<label>Nome<input name="name" required maxlength="90"></label>':'')+'<label>E-mail<input type="email" required autocomplete="email" name="email"></label><label>Senha<input type="password" autocomplete="'+(register?'new-password':'current-password')+'" minlength="8" maxlength="128" name="password" required placeholder="Mínimo de 8 caracteres"></label><p id="warning" role="status"></p><button class="cta">'+(register?'Criar conta':'Entrar')+'</button></form><button id="switch" class="contact">'+(register?'Já tenho conta':'Quero me cadastrar')+'</button>')
- if(cfg?.google)googleButton(after)
- el('switch').onclick=()=>auth(after,!register)
- el('loginForm').onsubmit=async e=>{
-  e.preventDefault()
-  const form=e.target,button=form.querySelector('button'),label=button.textContent
-  button.disabled=true;button.textContent=register?'Criando conta…':'Entrando…'
-  try{
-   await api('auth',{...Object.fromEntries(new FormData(form)),register})
-   await setup()
-   if(panel.open&&form.isConnected)await after()
-  }catch(err){form.querySelector('#warning').textContent=err.message}
-  finally{button.disabled=false;button.textContent=label}
+async function googleButton(after){
+ const box=el('googleButton'),generation=++googleGeneration
+ const current=()=>panel.open&&box.isConnected&&generation===googleGeneration
+ try{
+  await loadGoogle()
+  // Serializing the nonce requests avoids an earlier modal overwriting a newer challenge cookie.
+  const challenge=googleChallengeQueue.then(()=>current()?api('google/start',{}):null)
+  googleChallengeQueue=challenge.catch(()=>{})
+  const result=await challenge
+  if(!current()||!result)return
+  window.google.accounts.id.initialize({client_id:result.clientId,nonce:result.nonce,auto_select:false,ux_mode:'popup',callback:async({credential})=>{
+   if(!current())return
+   try{
+    const result=await api('google',{credential})
+    if(['admin','inspector'].includes(result.role))return location.replace('/admin')
+    await setup()
+    if(current())await after()
+   }catch(e){
+    if(current()){
+     showPanel('Acesso pelo Google','<p>'+clean(e.message)+'</p><button class="cta" id="retryGoogle">Tentar novamente</button>'+wa('Olá! Preciso de ajuda para entrar na minha conta Google.','Falar com a INSPECAR'))
+     el('retryGoogle').onclick=()=>auth(after)
+    }
+   }
+  }})
+  if(!current())return
+  box.textContent=''
+  window.google.accounts.id.renderButton(box,{theme:'outline',type:'standard',size:'large',shape:'pill',text:'signin_with',logo_alignment:'left',locale:'pt-BR',width:Math.min(300,Math.floor(box.clientWidth)||300)})
+ }catch{
+  if(!current())return
+  box.textContent='Google indisponível. Tente novamente em instantes.'
+  const retry=document.createElement('button')
+  retry.type='button';retry.className='contact';retry.textContent='Tentar novamente'
+  retry.onclick=()=>auth(after)
+  box.after(retry)
  }
+}
+function auth(after){
+ showPanel('Entrar na Inspecar','<p>Acesse ou crie sua conta com o Google.</p>'+(cfg?.google?'<div id="googleButton" role="status">Carregando Google…</div>':'<p>Login com Google indisponível. Tente novamente em instantes.</p>'+wa('Olá! Preciso de ajuda para acessar minha conta.','Preciso de ajuda')))
+ if(cfg?.google)googleButton(after)
 }
 function products(){
  const titles={service:'Serviço',course:'Curso',ebook:'E-book',app:'Monitoramento'}
