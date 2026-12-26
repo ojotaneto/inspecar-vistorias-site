@@ -114,7 +114,7 @@ function car(i){
   update()
  }
 }
-const tabs={orders:['Pagamentos','Pix e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],contracts:['Meus contratos','Documentos e assinaturas'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Atendimento pelo WhatsApp'],app:['INSPEC','Em desenvolvimento']};
+const tabs={orders:['Pagamentos','Recebimentos e pedidos'],docs:['Minhas vistorias','Laudos e agendamentos'],contracts:['Meus contratos','Documentos e assinaturas'],history:['Consultas de placa','Resultados e pedidos'],learn:['Cursos','Minhas aulas'],book:['E-books','Biblioteca'],cases:['CarHunter','Minhas buscas'],help:['Dúvidas','Atendimento pelo WhatsApp'],app:['INSPEC','Em desenvolvimento']};
 const realPrice=v=>v===null?'Sob consulta':cash(v/100);
 let cfg,profile
 async function api(path,b){
@@ -209,6 +209,19 @@ async function setup(){
 }
 function row(o){return '<button class="item" onclick="openOrder(\''+o.id+'\')">'+clean(o.label)+' '+clean(o.plate)+' • '+realPrice(o.value)+'<small>'+new Date(o.created).toLocaleDateString('pt-BR')+' • '+clean(o.status)+'</small></button>'}
 const empty='<p class="empty">Nenhum registro até o momento.</p>'
+function progressCard(v){
+ const c=profile.contracts.find(c=>c.id===v.newContract)
+ const signed=c?.documents.some(d=>d.stage==='buyer')
+ const seller=c?.sellers?.find(s=>s.visit===v.id)?.signed
+ const pack=c?.kind==='busca'
+ const paid=kind=>profile.orders.some(o=>o.ref===v.id&&o.kind===kind&&o.paid)
+ const deposit=paid(pack?'deslocamento':'sinal'),balance=paid('saldo')
+ const finished=['Realizada','Liberada'].includes(v.status)
+ const flags=[true,signed,seller,deposit,v.verified,!!v.reportStatus,finished,...(pack?[]:[balance]),!!v.report]
+ const done=flags.filter(Boolean).length
+ const state=v.report?'Laudo disponível':!signed?'Aguardando sua assinatura':!seller?'Aguardando assinatura do vendedor':!c?.verified?'Aguardando assinatura da INSPECAR':!deposit?'Aguardando confirmação do pagamento inicial':finished?(balance||pack?'Aguardando entrega do laudo':'Aguardando confirmação do saldo'):v.reportStatus||'Vistoria liberada'
+ return '<div class="sheet"><b>'+clean(v.plate)+' · '+clean(v.day.split('-').reverse().join('/'))+'</b><p>'+clean(state)+'</p><progress aria-label="Progresso da vistoria" max="'+flags.length+'" value="'+done+'" style="width:100%;accent-color:#e85d25"></progress><small>'+done+' de '+flags.length+' etapas concluídas</small><a class="contact" href="/vistoria?id='+encodeURIComponent(v.id)+'">Acompanhar vistoria</a></div>'
+}
 async function account(page='home'){
  if(!cfg)await setup()
  if(!cfg.me)return auth(()=>account(page))
@@ -216,7 +229,8 @@ async function account(page='home'){
  profile=await api('me')
  if(cfg.me.role==='seller')return location.href='/assinar'
  if(page==='home'){
- showPanel('Olá, '+cfg.me.name+'!','<div class="portal">'+Object.entries(tabs).map(([id,[name,sub]])=>'<button data-page="'+id+'">'+name+'<small>'+sub+'</small></button>').join('')+'</div><button class="contact" id="out">Sair da conta</button>')
+ const active=profile.visits.find(v=>v.digital&&!v.report&&v.status!=='Liberada')
+ showPanel('Olá, '+cfg.me.name+'!',(active?progressCard(active):'')+'<div class="portal">'+Object.entries(tabs).map(([id,[name,sub]])=>'<button data-page="'+id+'">'+name+'<small>'+sub+'</small></button>').join('')+'</div><button class="contact" id="out">Sair da conta</button>')
  content.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>account(b.dataset.page))
  el('out').onclick=async()=>{await api('out',{});location.reload()};return
  }
@@ -225,8 +239,8 @@ async function account(page='home'){
  if(page==='orders')show(profile.orders.map(row).join('')||placeholder('Seus pedidos e pagamentos aparecerão aqui.'))
  if(page==='history')show((profile.orders.filter(x=>x.kind==='placa').map(row).join('')||placeholder('Nenhuma consulta de placa nesta conta.'))+'<button class="cta" onclick="panel.close();location.hash=\'consulta\'">Consultar placa</button>')
  if(page==='cases')show(profile.cases.map(c=>'<div class="sheet">'+clean(c.wish)+'<small>'+clean(c.step)+'</small></div>').join('')||placeholder('Você ainda não iniciou uma busca.','carhunter','Conhecer o CarHunter'))
- if(page==='contracts')show((profile.contracts||[]).map(c=>'<div class="sheet"><b>'+clean(c.title)+'</b>'+(c.sellers||[]).map(x=>'<p>'+clean(x.plate)+' · '+(x.signed?'Autorização assinada pelo vendedor':'Aguardando assinatura do vendedor')+'</p>').join('')+'<p>'+(c.verified?'Assinaturas conferidas':'Aguardando assinatura ou conferência')+'</p><a class="contact" href="'+(c.digital&&c.role==='buyer'&&c.kind!=='busca'?'/vistoria?id='+encodeURIComponent(c.target):'/assinar?id='+encodeURIComponent(c.id))+'">'+(c.dues?.length?'Abrir contrato e pagar':'Abrir contrato')+'</a></div>').join('')||placeholder('Seus contratos emitidos aparecerão aqui.'))
- if(page==='docs')show('<p class="sheet">O laudo só será liberado após pagamento integral e confirmação de finalização da vistoria pelo avaliador.</p>'+ (profile.visits.map(v=>'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.digital?'<a class="contact" href="/vistoria?id='+encodeURIComponent(v.id)+'">Acompanhar vistoria</a>':v.newContract?'<a class="contact" href="/assinar?id='+encodeURIComponent(v.newContract)+'">'+(v.status==='Realizada'&&v.paymentPending?'Pagar saldo e consultar contrato':'Contrato e documentos')+'</a>':v.contract?'<button class="contact" onclick="contractView(\''+v.id+'\')">Contrato e documentos</button>':'')+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+(v.video?'<a class="contact" target="_blank" rel="noopener noreferrer" href="'+clean(v.video)+'">Assistir à vistoria no YouTube</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias')))
+ if(page==='contracts')show((profile.contracts||[]).map(c=>'<div class="sheet"><b>'+clean(c.title)+'</b>'+(c.sellers||[]).map(x=>'<p>'+clean(x.plate)+' · '+(x.signed?'Autorização assinada pelo vendedor':'Aguardando assinatura do vendedor')+'</p>').join('')+'<p>'+(c.verified?'Assinaturas conferidas':'Aguardando assinatura ou conferência')+'</p><a class="contact" href="'+(c.digital&&c.role==='buyer'&&c.kind!=='busca'?'/vistoria?id='+encodeURIComponent(c.target):'/assinar?id='+encodeURIComponent(c.id))+'">'+(c.digital&&c.kind!=='busca'?'Acompanhar vistoria':'Abrir contrato')+'</a></div>').join('')||placeholder('Seus contratos emitidos aparecerão aqui.'))
+ if(page==='docs')show('<p class="sheet">O laudo só será liberado após pagamento integral e confirmação de finalização da vistoria pelo avaliador.</p>'+ (profile.visits.map(v=>v.digital?progressCard(v):'<div class="sheet"><b>'+clean(v.plate)+' • '+v.day.split('-').reverse().join('/')+'</b><p>'+v.status+'</p>'+(v.newContract?'<a class="contact" href="/assinar?id='+encodeURIComponent(v.newContract)+'">'+(v.status==='Realizada'&&v.paymentPending?'Consultar contrato · Aguardando confirmação do saldo':'Contrato e documentos')+'</a>':v.contract?'<button class="contact" onclick="contractView(\''+v.id+'\')">Contrato e documentos</button>':'')+(v.report?'<a class="contact" target="_blank" href="/file/'+v.report+'">Ver laudo PDF</a>':'')+(v.video?'<a class="contact" target="_blank" rel="noopener noreferrer" href="'+clean(v.video)+'">Assistir à vistoria no YouTube</a>':'')+'</div>').join('')||placeholder('Aqui você acompanha suas vistorias e acessa os laudos liberados.','servicos','Comparar vistorias')))
  if(page==='learn'||page==='book')show(cfg.items.filter(i=>i.kind===(page==='learn'?'course':'ebook')).map(i=>'<button class="item" onclick="product(\''+i.id+'\')">'+clean(i.title)+'<small>'+(profile.available.includes(i.id)?'Abrir':!i.ready?'Em breve':realPrice(i.price))+'</small></button>').join('')||empty)
 
  if(page==='help'){
@@ -265,7 +279,8 @@ async function openOrder(id){
 }
 function displayOrder(o){
  let body='<p>'+clean(o.plate)+' • '+realPrice(o.value)+' • '+clean(o.status)+'</p><small>Pedido '+o.id+'</small>'
- if(!o.paid&&cfg.catalog)body+=wa('Olá! Preciso de ajuda com meu pedido.')
+ if(['sinal','saldo','busca','deslocamento'].includes(o.kind))body+='<p>'+(o.paid?'Recebimento confirmado pela INSPECAR'+(o.method?' · '+clean(o.method):''):'Aguardando confirmação da INSPECAR.')+'</p>'
+ else if(!o.paid&&cfg.catalog)body+=wa('Olá! Preciso de ajuda com meu pedido.')
  else if(!o.paid&&o.status!=='expirada'){
  if(o.cardUrl&&!o.paid)body+='<a class="contact" href="'+clean(o.cardUrl)+'">Mercado Pago · '+realPrice(o.cardTotal)+'</a>'
  if(o.pix&&cfg.live)body+='<label>Pix Copia e Cola<textarea readonly id="pix">'+clean(o.pix)+'</textarea></label><button class="contact" id="copy">Copiar Pix</button>'

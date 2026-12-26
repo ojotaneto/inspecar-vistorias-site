@@ -52,7 +52,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
  function dues(c){
   if(c.kind==='vendedor'||!c.verified)return []
   const q=JSON.parse(c.quote),id=c.target,u=c.buyer
-  const bill=(ref,kind,label,value)=>({ref,kind,label,value,card:mp.total(value),order:one("SELECT o.id,o.pix,o.status,c.url AS cardUrl,c.total AS cardTotal FROM orders o LEFT JOIN card_orders c ON c.id=o.id WHERE ref=? AND user=? AND kind=? AND status IN ('gerando','pendente','verificar')",ref,u,kind)})
+  const bill=(ref,kind,label,value)=>({ref,kind,label,value,previous:!!one("SELECT 1 FROM orders WHERE ref=? AND user=? AND kind=? AND paid IS NULL AND status!='expirada'",ref,u,kind)})
   if(c.kind==='busca'){
    if(!mainOK(c))return [bill(id,'busca','CarHunter integral',q.price)]
    return all('SELECT id,plate FROM visits WHERE caseId=? AND user=?',id,u).flatMap(v=>{
@@ -85,7 +85,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   const {price,credit,travel,fee}=JSON.parse(c.quote)
   const breakdown=who==='buyer'&&fee?{price,credit,travel,fee}:undefined
   return {digital:true,sellers:who==='buyer'?sellerStatus(c):undefined,breakdown,plugs:!!plugs,body:d.body,hash:doc(c.id,'original').sha,consent,customer:who==='buyer'?m.name:undefined,
-   dues:who==='buyer'?dues(c):[],...(owner?{contact:m.contact,km:JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='seller'",c.id)?.info||'{}').km}:{})}
+   dues:who==='buyer'||owner?dues(c):[],...(owner?{contact:m.contact,km:JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='seller'",c.id)?.info||'{}').km}:{})}
  }
  function activeCase(id){
   const c=by(txt(id),'busca')
@@ -241,13 +241,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    return send(sellerStatus(c))
   }
   if(action==='sign'){sign(c,b,me,owner,q);return send({ok:true})}
-  check(action==='pay'&&role(c,me,owner)==='buyer','Operação indisponível',403)
-  check(!catalog,'Pagamentos indisponíveis no modo catálogo.',503)
-  const bill=dues(c).find(x=>x.ref===b.ref&&x.kind===b.kind)
-  check(bill&&bill.value===b.value,'Cobrança indisponível ou já paga',409)
-  check(b.method==='pix'||b.method==='card'&&mp.enabled&&b.total===bill.card,'Forma de pagamento indisponível',409)
-  const order=await charge(me.id,bill.kind,bill.label,bill.value,'',bill.ref,b.method==='card'?bill.card:null)
-  return send({id:order.id})
+  check(false,'O pagamento é feito diretamente à INSPECAR. A confirmação é exclusiva do proprietário.',403)
  }
  return {details,handle,has,target,targets,ready,extras}
 }

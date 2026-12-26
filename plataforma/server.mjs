@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users
 CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),wish TEXT,budget INTEGER,step TEXT,next TEXT,created INTEGER);
 CREATE TABLE IF NOT EXISTS cars(id TEXT PRIMARY KEY,caseId TEXT REFERENCES cases(id),name TEXT,price INTEGER,link TEXT,status TEXT,notes TEXT);
 CREATE TABLE IF NOT EXISTS visits(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),plate TEXT,service TEXT,day TEXT,notes TEXT,status TEXT,caseId TEXT,report TEXT);
+CREATE TABLE IF NOT EXISTS receipts(order_id TEXT PRIMARY KEY REFERENCES orders(id),ref TEXT NOT NULL,kind TEXT NOT NULL,method TEXT NOT NULL,actor TEXT NOT NULL REFERENCES users(id),confirmed INTEGER NOT NULL,UNIQUE(ref,kind));
 CREATE INDEX IF NOT EXISTS orders_user ON orders(user,status);`)
 db.exec('CREATE TABLE IF NOT EXISTS store_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
 run('INSERT OR IGNORE INTO store_settings VALUES(1,0)')
@@ -63,6 +64,37 @@ const laudos=createLaudos({db,run,one,all,check,txt,folder,read:q=>read(q,1024*1
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
 const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
 const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
+const outside=kind=>['sinal','saldo','deslocamento','busca'].includes(kind)
+// This operation never starts a charge. The orders row is the only source of revenue.
+function recordReceipt(actor,b,user,ref,kind,label,value,plate=''){
+ check(actor.role==='admin'&&actor.email===ownerEmail,'Acesso restrito',403)
+ check(b.confirmed===true&&['pix','maquineta'].includes(b.method),'Confira o recebimento e escolha Pix ou maquineta.')
+ check(outside(kind)&&money(value)>0,'Valor de serviço inválido.')
+ const at=Date.now(),method=b.method==='pix'?'Pix':'Maquineta'
+ db.exec('BEGIN IMMEDIATE')
+ try{
+  const previous=all("SELECT * FROM orders WHERE ref=? AND kind=? AND (paid IS NOT NULL OR status!='expirada')",ref,kind)
+  check(!previous.some(o=>o.paid)&&!one('SELECT 1 FROM receipts WHERE ref=? AND kind=?',ref,kind),'Este pagamento já foi contabilizado. Atualize a página.',409)
+  const old=previous[0]
+  check(previous.length<=1&&(!old||(old.user===user&&old.value===value)),'Confira a cobrança anterior antes de prosseguir.',409)
+  const id=old?.id||uid()
+  if(old)run("UPDATE orders SET paid=?,status='pago',pix=NULL WHERE id=? AND paid IS NULL",at,id)
+  else run("INSERT INTO orders VALUES(?,?,?,?,?,?,'pago',?,?,NULL,NULL,?)",id,user,kind,label,value,plate,at,at,ref)
+  run("INSERT INTO receipts VALUES(?,?,?,?,?,?)",id,ref,kind,method,actor.id,at)
+  db.exec('COMMIT')
+  return {id,value,paid:at,method}
+ }catch(e){db.exec('ROLLBACK');throw e}
+}
+function confirmService(actor,b){
+ const ref=txt(b.ref,80)
+ const v=one('SELECT * FROM visits WHERE id=?',ref)
+ const c=v?contracts.contractForVisit(v):contracts.by(ref,'busca')
+ check(c&&contracts.digitalTarget(ref)&&c.id===b.id&&c.verified,'Aguarde as assinaturas do contrato.',409)
+ if(v)check(v.user===c.buyer&&v.status!=='Liberada','Vistoria indisponível.',409)
+ const bill=contracts.summary(c,actor,true).dues.find(d=>d.ref===ref&&d.kind===b.kind)
+ check(bill&&bill.value===b.value,'Valor ou etapa indisponível. Atualize a página.',409)
+ return recordReceipt(actor,b,c.buyer,ref,bill.kind,bill.label,bill.value,v?.plate)
+}
 async function woovi(path='',payload){
  const r=await fetch('https://api.woovi.com/api/v1/charge'+path,{method:payload?'POST':'GET',headers:{Authorization:env.WOOVI_APP_ID,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined,signal:AbortSignal.timeout(15000),redirect:'error'})
  check(r.ok,'Woovi indisponível. Confira a cobrança no painel.',502)
@@ -127,7 +159,7 @@ async function includedQuery(id){
 }
 async function settle(id,simulate=false){
  let o=getOrder(id);check(o,'Pedido inexistente',404)
- if(o.paid||o.status==='expirada')return o
+ if(o.paid||o.status==='expirada'||outside(o.kind))return o
  const card=one('SELECT * FROM card_orders WHERE id=?',id)
  if(card){
   const payment=await mp.approved(id,card.total)
@@ -157,7 +189,7 @@ run("UPDATE orders SET status='revisão' WHERE status='consultando'")
 run("UPDATE orders SET status='verificar' WHERE status='gerando'")
 let busy=false
 if(live)setInterval(async()=>{if(busy||existsSync(folder+'/.maintenance'))return;busy=true;try{
- for(const {id} of all("SELECT id FROM orders WHERE status IN ('pendente','verificar') ORDER BY random() LIMIT 8"))await settle(id).catch(()=>{})
+ for(const {id} of all("SELECT id FROM orders WHERE kind IN ('placa','produto') AND status IN ('pendente','verificar') ORDER BY random() LIMIT 8"))await settle(id).catch(()=>{})
 }finally{busy=false}},45000).unref()
 const types={pdf:'application/pdf',mp4:'video/mp4',webm:'video/webm'}
 async function upload(q,u){
@@ -357,15 +389,16 @@ const server=http.createServer(async(q,r)=>{
  const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
- const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal FROM orders o LEFT JOIN card_orders c ON c.id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id)
+ const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal,r.method FROM orders o LEFT JOIN card_orders c ON c.id=o.id LEFT JOIN receipts r ON r.order_id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id).map(o=>outside(o.kind)?{...o,pix:null,cardUrl:null,cardTotal:null}:o)
  return send({orders,contracts:contracts.mine(me),visits:all("SELECT * FROM visits WHERE user=?",me.id).map(v=>({id:v.id,plate:v.plate,service:v.service,day:v.day,status:v.status,report:v.status==='Liberada'&&eligible(v)?v.report:null,...laudos.clientData(v.id),video:eligible(v)&&v.status==='Liberada'?laudos.clientData(v.id).video:'',digital:contracts.digitalTarget(v.id),newContract:contracts.visitState(v).buyer,paymentPending:!eligible(v)})),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
- if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
+ if(path==='/admin/receipt')return send(confirmService(me,b))
+ if(catalog&&['/api/buy','/api/check'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
  if(path==='/admin/included-query')return send(await includedQuery(txt(b.id)))
  if(path==='/admin/store'){
  check(owner,'Acesso restrito',403)
@@ -416,6 +449,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/api/check'){
  const o=getOrder(txt(b.id));check(o&&(admin||o.user===me.id),'Pedido não encontrado',404)
  limit('check'+me.id,40,60000)
+ if(outside(o.kind))return send({id:o.id,paid:o.paid,status:o.status,value:o.value,kind:o.kind})
  const checked=await settle(o.id,!live&&b.simulate===true)
  const card=one('SELECT url AS cardUrl,total AS cardTotal FROM card_orders WHERE id=?',o.id)
  return send({...checked,...card})
@@ -463,14 +497,15 @@ const server=http.createServer(async(q,r)=>{
  return send({id})
  }
  if(path==='/admin/bill'){
- check(!contracts.digitalTarget(b.ref),'O cliente paga pelo link da contratação digital.',409)
+ check(!contracts.digitalTarget(b.ref),'Confirme o recebimento no painel do serviço.',409)
+ check(b.confirmed===true&&['pix','maquineta'].includes(b.method),'Confirme o recebimento externo e a forma de pagamento.')
  const client=customer(b.user),ref=txt(b.ref)
  const target=one('SELECT * FROM visits WHERE id=? AND user=?',ref,client)||one('SELECT * FROM cases WHERE id=? AND user=?',ref,client)
  check(target&&!target.caseId,'Vistorias do CarHunter já estão incluídas')
  const service=target.service||'busca',p=prices()
  check(['sinal','saldo','busca'].includes(b.kind))
  const prior=all("SELECT * FROM orders WHERE ref=? AND status!='expirada'",ref)
- check(!prior.some(x=>x.kind===b.kind),'Cobrança já registrada')
+ check(!prior.some(x=>x.kind===b.kind&&x.paid),'Pagamento já registrado',409)
  const agreementV3=service==='busca'?contracts.by(ref,'busca'):contracts.by(ref,service)
  const quote=agreementV3?JSON.parse(agreementV3.quote):null
  if(secure&&(b.kind==='sinal'||b.kind==='busca'))check(agreementV3?.verified||!!laudos.job(ref)?.verified,'Emita e confira o contrato padronizado antes da cobrança.')
@@ -483,8 +518,7 @@ const server=http.createServer(async(q,r)=>{
  check(b.accepted===true,'Confirme o aceite já coletado')
  if(agreementV3)check(agreementV3.verified,'O contrato do comprador precisa estar assinado e conferido')
  const priorAgreement=one('SELECT * FROM agreements WHERE visit=?',ref)
- if(priorAgreement&&prior.some(x=>x.kind==='sinal'))check(false,'Reserva existente')
- if(priorAgreement)return send(await charge(client,'sinal',item(service).title+' • sinal',priorAgreement.deposit+priorAgreement.travel,target.plate,ref))
+ if(priorAgreement)return send(recordReceipt(me,b,client,ref,'sinal',item(service).title+' • reserva',priorAgreement.deposit+priorAgreement.travel,target.plate))
  check(!b.credit||service==='completa'||quote?.creditId===b.credit,'A cautelar não permite abatimento')
  const credit=b.credit?one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída' AND paid IS NOT NULL",b.credit,client,target.plate):null
  check(quote?(!b.credit||credit):credit,'Selecione a consulta paga da mesma placa')
@@ -500,7 +534,7 @@ const server=http.createServer(async(q,r)=>{
  check(a,'Reserva não encontrada');value=a.price-a.deposit-(a.credit?getOrder(a.credit)?.value||0:0)
  }
  }else {check(b.kind==='busca');if(agreementV3)check(agreementV3.verified,'Contrato CarHunter precisa estar assinado e conferido')}
- return send(await charge(client,b.kind,item(service).title+' • '+(b.kind==='sinal'&&(!quote||quote.fee)?'Sinal e custos operacionais + deslocamento':b.kind),value,target.plate||'',ref))
+ return send(recordReceipt(me,b,client,ref,b.kind,item(service).title+' • '+(b.kind==='sinal'?'Sinal e custos operacionais + deslocamento':b.kind),value,target.plate||''))
  }
  if(path==='/admin/release'){
  const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)

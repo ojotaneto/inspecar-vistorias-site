@@ -188,12 +188,24 @@ function trackSellers(box,c){
  const old=stopTracking
  stopTracking=()=>{old();cleanup()}
 }
+function receiptUI(d,owner){
+ const heading='<strong>'+esc(d.label)+' · '+money(d.value)+'</strong>'
+ const notice=d.previous?'<p>Já existe uma cobrança anterior. Confira o extrato antes de confirmar e evite cobrar duas vezes.</p>':''
+ if(!owner)return '<div class="sig-warn warn">'+heading+'<p>Pagamento direto à INSPECAR, por Pix ou na maquineta. Se você já pagou, aguarde nossa confirmação.</p></div>'
+ return '<form class="sig-warn receipt" data-receipt="'+esc(d.ref)+'">'+heading+notice+'<label>Como você recebeu?<select required name="method"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Maquineta</option></select></label><button type="submit" class="sig-action">Confirmar recebimento · '+money(d.value)+'</button></form>'
+}
+async function confirmReceipt(id,d,method){
+ if(!confirm('Confirma que recebeu '+money(d.value)+' por '+(method==='pix'?'Pix':'maquineta')+'? O valor entrará no faturamento agora.'))return false
+ await api('/admin/receipt',{id,kind:d.kind,ref:d.ref,value:d.value,method,confirmed:true})
+ try{localStorage.setItem('inspecar-receipt',String(Date.now()))}catch{}
+ return true
+}
 function card(c){
  const last=c.documents.filter(x=>!['validation','original'].includes(x.stage)).at(-1)
  const signing=c.next===c.role
  const seller=c.role==='seller'
  const form=signing?'<form data-sign="'+c.id+'"><div class="sig-grid">'+field('name','Nome completo de quem assina','text',c.customer||'',c.customer?'readonly':'')+field('cpf','CPF de quem assina')+(seller?field('document','CPF ou CNPJ do vendedor')+field('km','Quilometragem exibida','number','','min="0" step="1"'):'')+'</div>'+(c.plugs?'<label class="sig-check"><input type="checkbox" name="plugs">Autorizo a retirada das velas para endoscopia, somente se houver condições técnicas seguras.</label>':'')+'<label class="sig-check"><input type="checkbox" name="accept" required><span>'+esc(c.consent)+'</span></label><p><a href="/politica-de-privacidade.html" target="_blank" rel="noopener noreferrer">Política de Privacidade</a></p><button type="submit" class="sig-action">Assinar eletronicamente</button></form>':''
- const bills=c.dues.map(x=>'<div class="sig-warn"><h3>'+esc(x.label)+' · '+money(x.value)+'</h3>'+(cfg.catalog?'Pagamentos indisponíveis. Fale com a INSPECAR.':x.order?orderView(x.order):'<div class="sig-actions"><button class="sig-action" data-pay="pix" data-ref="'+x.ref+'">Pagar com Pix</button>'+(x.card?'<button class="sig-action secondary" data-pay="card" data-ref="'+x.ref+'">Cartão · '+money(x.card)+' em até 12x</button></div><p>Taxa incluída de '+money(x.card-x.value)+'. Confira os juros das parcelas no Mercado Pago antes de confirmar.</p>':'</div>'))+'</div>').join('')
+ const bills=c.dues.map(x=>receiptUI(x,c.role==='company')).join('')+(c.kind==='busca'&&c.verified&&!c.dues.some(x=>x.kind==='busca')?'<p>Pagamento do pacote CarHunter confirmado.</p>':'')
  return '<section class="sig-card" data-contract="'+c.id+'"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinado':signing?'Sua assinatura':'Aguardando '+(c.next==='company'?'a INSPECAR':'o cliente'))+'</span></div>'+(c.role==='buyer'?'<p>O laudo só será liberado após a quitação integral e a confirmação de conclusão pelo avaliador.</p>':'')+'<div data-sellers aria-live="polite">'+sellerPanel(c.sellers||[])+'</div>'+breakdown(c.kind,c.breakdown)+bills+'<details '+(signing?'open':'')+'><summary>Ler documento</summary><div class="sig-body">'+esc(c.body)+'</div></details><p class="sig-small">SHA-256 · '+esc(c.hash)+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Original em PDF</a>'+(last?'<a class="sig-action secondary" href="'+url(c,last.stage)+'">Cópia assinada</a>':'')+'</div>'+form+(c.verified?'':'<a class="sig-action secondary" href="/assinar?id='+c.id+'">Atualizar situação</a>')+'</section>'
 }
 function wire(rows){
@@ -204,11 +216,10 @@ function wire(rows){
   const reload=()=>location.replace(c.role!=='seller'&&c.kind!=='busca'?'/vistoria?id='+c.target:'/assinar?id='+c.id)
   const f=box.querySelector('[data-sign]')
   if(f)submitForm(f,async b=>{await digital('sign',{...b,accept:b.accept==='on',hash:c.hash,id:c.id});reload()})
-  box.querySelectorAll('[data-pay]').forEach(btn=>bind(btn,async()=>{
-   const x=c.dues.find(x=>x.ref===btn.dataset.ref)
-   await digital('pay',{id:c.id,kind:x.kind,method:btn.dataset.pay,ref:x.ref,value:x.value,total:x.card});reload()
+  box.querySelectorAll('form[data-receipt]').forEach(f=>submitForm(f,async b=>{
+   const d=c.dues.find(d=>d.ref===f.dataset.receipt)
+   if(await confirmReceipt(c.id,d,b.method))location.reload()
   }))
-  bindOrders(box,async o=>{if(o.paid||o.status==='expirada'||o.pix)reload()})
  })
 }
 if(!$('visit-panel'))load().catch(e=>message(e.message))

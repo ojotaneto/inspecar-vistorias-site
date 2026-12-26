@@ -23,19 +23,20 @@
    [true,'Link criado','',when(p.created),pending?share():''],
    [p.client,'Contrato assinado pelo cliente','Aguardando assinatura do cliente',when(p.client),!p.client&&v.buyer?act('docs','Ler e assinar contrato'):''],
    [p.seller,'Autorização assinada pelo vendedor','Aguardando assinatura do vendedor',seller?when(p.seller):p.client&&v.buyer?'A INSPECAR enviará o link ao vendedor. Não é preciso encaminhar nada.':'',p.client&&!seller&&staff?'<div id="seller-dispatch"></div>':''],
-   [paid,'Pagamento inicial confirmado','Aguardando pagamento inicial',paid?when(p.first):v.money?money(v.money.initial)+(v.caseVisit?' · Custos operacionais e deslocamento':' · Sinal e taxa de atendimento'):'',!paid&&docs&&v.buyer?act('money','Ver pagamento inicial'):''],
+   [paid,'Pagamento inicial confirmado','Aguardando pagamento inicial',paid?when(p.first):v.money?money(v.money.initial)+(v.caseVisit?' · Custos operacionais e deslocamento':' · Sinal e taxa de atendimento'):'',!paid&&docs&&!v.inspector?act('money',v.owner?'Registrar recebimento':'Ver valores'):''],
    [p.ready,'Vistoria liberada','Liberação da vistoria',p.ready?'Requisitos atendidos':p.client&&!p.company?'Pendente a assinatura da INSPECAR.':'',p.ready&&!p.started&&staff?act('start','Iniciar vistoria'):''],
    [p.started,'Vistoria iniciada','Início da vistoria',when(p.started),p.started&&!done&&staff&&!p.deleted?act('report','Continuar checklist'):''],
    [done,'Vistoria finalizada','Finalização da vistoria',p.deleted?'Laudo excluído':p.started&&!done?'Vistoria em andamento':when(p.finished),done&&staff?act('report','Ver laudo','secondary'):''],
-   ...(!v.caseVisit?[[p.final,'Saldo pago','Pagamento do saldo restante',p.final?when(p.final):v.money?money(v.money.balance):'',done&&v.buyer&&!p.final?act('money','Pagar saldo'):'']]:[]),
+   ...(!v.caseVisit?[[p.final,'Saldo pago','Pagamento do saldo restante',p.final?when(p.final):v.money?money(v.money.balance):'',done&&!v.inspector&&!p.final?act('money',v.owner?'Registrar saldo':'Ver saldo'):'']]:[]),
    [p.released,'Laudo entregue','Entrega do laudo',p.released?'Disponível na conta do cliente.':done&&p.final?'Aguardando liberação pela INSPECAR.':'',p.canRelease?act('release','Liberar laudo ao cliente'):p.released&&v.buyer?act('report','Acessar laudo'):'']
   ]
   const count=items.filter(x=>x[0]).length
+  const targets=['car','docs','seller','money','car','report','report',...(!v.caseVisit?['money']:[]),'report']
   const line=items.map(([ok,yes,no,info,action],i)=>{
    const active=!ok&&!p.deleted&&(i===1&&!pending||(i===2&&p.client)||(i===3&&docs)||i===5&&p.ready||i===6&&p.started||i===7&&done||i===items.length-1&&done&&p.final)
-   return `<li class="step ${ok?'done':active?'active':''} ${ok&&items[i+1]?.[0]?'connected':''}"><i aria-hidden="true">${ok?'✓':i+1}</i><b>${ok?yes:no}</b>${info?`<small>${safe(info)}</small>`:''}${i===1&&p.client&&!p.company&&v.owner?act('docs','Assinar pela INSPECAR'):''}${action}</li>`
+   return `<li class="step ${ok?'done':active?'active':''} ${ok&&items[i+1]?.[0]?'connected':''}"><i aria-hidden="true">${ok?'✓':i+1}</i>${v.buyer?`<button type="button" class="jump" data-act="${targets[i]}" aria-controls="${targets[i]}">${ok?yes:no}<span aria-hidden="true"> ›</span></button>`:`<b>${ok?yes:no}</b>`}${info?`<small>${safe(info)}</small>`:''}${i===1&&p.client&&!p.company&&v.owner?act('docs','Assinar pela INSPECAR'):''}${action}</li>`
   }).join('')
-  return `<section class="timeline"><div class="bar"><h2>Andamento da vistoria</h2><b>${count} de ${items.length}</b></div><progress value="${count}" max="${items.length}" aria-label="Etapas concluídas"></progress><small>${p.released?'Serviço concluído':p.deleted?'Laudo excluído':pending?'Aguardando preenchimento pelo cliente':p.started&&!done?'Vistoria em andamento':p.ready&&!p.started?'Pronta para iniciar':!p.client?'Aguardando assinatura do cliente':!seller?'Aguardando assinatura do vendedor':!docs?'Aguardando assinatura da INSPECAR':!paid?'Aguardando pagamento inicial':!p.final?'Aguardando pagamento do saldo':'Aguardando entrega do laudo'}</small><ol>${line}</ol></section>`
+  return `<section class="timeline"><div class="bar"><h2>${v.buyer?'Sua vistoria':'Andamento da vistoria'}</h2><b>${count} de ${items.length}</b></div><progress value="${count}" max="${items.length}" aria-label="Etapas concluídas"></progress><small>${p.released?'Serviço concluído':p.deleted?'Laudo excluído':pending?'Aguardando preenchimento pelo cliente':p.started&&!done?'Vistoria em andamento':p.ready&&!p.started?'Pronta para iniciar':!p.client?'Aguardando assinatura do cliente':!seller?'Aguardando assinatura do vendedor':!docs?'Aguardando assinatura da INSPECAR':!paid?'Aguardando pagamento inicial':!p.final?'Aguardando pagamento do saldo':'Aguardando entrega do laudo'}</small>${v.buyer?'<p class="tip">Toque em uma etapa para ver os detalhes. Atualização automática a cada 15 segundos.</p>':''}<ol>${line}</ol></section>`
  }
  function share(){
   if(!v.url)return '<p>Link anterior à atualização. Use o endereço enviado na conversa original.</p>'
@@ -62,8 +63,9 @@
    (v.caseVisit?'':row('Sinal descontado do serviço',money(m.deposit)))+
    row('Pagamento inicial',money(m.initial))+(!v.caseVisit?row('Saldo após o sinal',money(m.balance)):'')+
    row('Total pago nesta contratação',money(paid),'paid')+row('Total em aberto',money(m.initial+m.balance-paid),'strong')
-  const bills=v.agreement.dues.map(d=>`<div class="warn">${safe(d.label)} · ${money(d.value)}</div>${cfg.catalog?'<p>Pagamentos desativados no modo catálogo.</p>':d.order?orderView(d.order):`<div class="actions">${act('pix','Pagar com Pix') }${d.card?act('card','Cartão · '+money(d.card),'secondary'):''}</div>`}`).join('')
-  return totals+`<p class="muted">${v.caseVisit?'A taxa é paga à parte por vistoria.':'O sinal já faz parte da vistoria. A taxa é cobrada à parte, uma única vez na reserva.'}</p>`+bills+(v.buyer&&!p.company?'<p>O pagamento ficará disponível após as assinaturas do cliente e da INSPECAR.</p>':'')
+  const receipts=m.receipts.map(x=>row(x.method+' · '+when(x.confirmed),money(x.value),'paid')).join('')
+  const bills=v.agreement.dues.map(d=>receiptUI(d,v.owner)).join('')
+  return totals+'<p class="muted">'+(v.caseVisit?'A taxa é paga à parte por vistoria.':'O sinal já faz parte da vistoria. A taxa é cobrada à parte, uma única vez na reserva.')+'</p>'+receipts+bills
  }
  function options(items,current){
   return ['Selecione',...items].map((x,i)=>`<option value="${i?safe(x):''}" ${x===current?'selected':''}>${safe(x)}</option>`).join('')
@@ -114,7 +116,7 @@
    sellerDispatch($('seller-dispatch'),id,v.delivery,api)
    if(v.delivery.phone)$('seller-dispatch').querySelector('p').textContent='WhatsApp · +'+v.delivery.phone
   }
-  if(v.buyer)bindOrders(root,()=>refresh())
+
  }
  function expand(key,scroll=true){
   const panel=$(key)
@@ -164,7 +166,7 @@
   const button=e.target.closest('[data-act]')
   if(!button)return
   const code=button.dataset.act
-  if(['docs','money','report'].includes(code))return expand(code)
+  if(['docs','money','report','car','seller'].includes(code))return expand(code)
   run(async()=>{
    if(code==='copy'){
     try{await navigator.clipboard.writeText(location.origin+v.url);message('Link copiado.')}
@@ -187,10 +189,6 @@
     if(!confirm('Liberar o laudo para o cliente?'))return
     await api('/admin/release',{id})
    }
-   if(code==='pix'||code==='card'){
-    const d=v.agreement.dues[0]
-    await digital('pay',{id:v.contractId,ref:id,kind:d.kind,value:d.value,method:code,total:d.card})
-   }
    await refresh()
    if(code==='start')expand('report')
    if(code==='release')message('Laudo liberado para o cliente.')
@@ -201,7 +199,10 @@
   const b=Object.fromEntries(new FormData(f)),key=f.id
   if([...changed].some(other=>other!==f)&&!confirm('Há alterações em outra seção. Deseja descartá-las e salvar esta seção?'))return
   run(async()=>{
-   if(key==='sign-form'){
+   if(f.dataset.receipt){
+    const due=v.agreement.dues.find(d=>d.ref===f.dataset.receipt)
+    if(!v.owner||!due||!await confirmReceipt(v.contractId,due,b.method))return
+   }else if(key==='sign-form'){
     await digital('sign',{id:v.contractId,name:b.name,cpf:b.cpf,accept:b.accept==='on',hash:v.agreement.hash})
    }else if(key==='checklistForm'){
     const action=e.submitter?.value==='finish'?'finish':'save'
@@ -216,7 +217,7 @@
    else return
    dirty=false;await refresh()
    if(key==='sign-form'){$('docs').open=false;expand('money',false);window.scrollTo(0,0)}
-   message(key==='sign-form'?'Assinatura registrada.':'Alterações salvas.')
+   message(f.dataset.receipt?'Recebimento confirmado e contabilizado no faturamento.':key==='sign-form'?'Assinatura registrada.':'Alterações salvas.')
   })
  })
  $('refresh').onclick=()=>{if(discard())run(()=>refresh())}

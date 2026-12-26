@@ -41,7 +41,8 @@ export function visitPanel({one,all,check,contracts,laudos,eligible,ownerEmail},
   contractId:a.id,contractFiles:contracts.files(a.id).filter(x=>owner||x.stage!=='validation').map(x=>x.stage),
   video:released?r?.video:'',file:released?v.report:null}
  if(!inspector){
-  result.money={price,deposit,credit,travel,initial,balance}
+  const receipts=all('SELECT r.kind,r.method,r.confirmed,o.value FROM receipts r JOIN orders o ON o.id=r.order_id WHERE r.ref=? AND o.user=? ORDER BY r.confirmed',id,v.user)
+  result.money={price,deposit,credit,travel,initial,balance,receipts}
   const c=contracts.summary(a,me,owner)
   result.agreement={body:c.body,hash:c.hash,consent:c.consent,next:c.next,sign:c.next===c.role,dues:c.dues.filter(x=>x.ref===id)}
  }

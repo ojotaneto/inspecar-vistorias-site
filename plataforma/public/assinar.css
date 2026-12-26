@@ -20,3 +20,7 @@
  padding:0!important;margin:1px 0 0!important;accent-color:#e85d25;cursor:pointer
 }
 .signature-shell .sig-check span{display:block;min-width:0;line-height:inherit;color:inherit;font-size:inherit}
+
+.receipt{min-width:0;overflow-wrap:anywhere}
+.receipt select{min-width:0;max-width:100%}
+.receipt button{white-space:normal;max-width:100%}
