@@ -1,3 +1,5 @@
+export const VISIT_FEE=10000
+const feeLabel='Custos operacionais + deslocamento'
 const fuels=['Flex','Gasolina','Diesel','Híbrido flex','Híbrido gasolina','Híbrido diesel','Elétrico']
 const consent='Li o documento e concordo com os termos. Assino eletronicamente pela minha conta Google e aceito o registro dos dados de identificação, data, hora, IP, navegador e resumo digital do documento como evidências.'
 const digits=x=>String(x??'').replace(/[. /()-]/g,'')
@@ -50,10 +52,10 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    if(!mainOK(c))return [bill(id,'busca','CarHunter integral',q.price)]
    return all('SELECT id,plate FROM visits WHERE caseId=? AND user=?',id,u).flatMap(v=>{
     const s=by(v.id,'vendedor'),value=s&&JSON.parse(s.quote).travel
-    return value&&!paid(v.id,'deslocamento',u,value)?[bill(v.id,'deslocamento','Deslocamento · '+v.plate,value)]:[]
+    return value&&!paid(v.id,'deslocamento',u,value)?[bill(v.id,'deslocamento',(JSON.parse(s.quote).fee?feeLabel:'Deslocamento')+' · '+v.plate,value)]:[]
    })
   }
-  if(!paid(id,'sinal',u,8000+q.travel))return [bill(id,'sinal','Sinal de R$ 80,00 + deslocamento de '+br(q.travel),8000+q.travel)]
+  if(!paid(id,'sinal',u,8000+q.travel))return [bill(id,'sinal','Sinal de R$ 80,00 · '+(q.fee?feeLabel:'Deslocamento')+' '+br(q.travel),8000+q.travel)]
   const value=q.price-8000-q.credit
   return one("SELECT 1 FROM visits v JOIN structured_reports r ON r.visit=v.id WHERE v.id=? AND v.status='Realizada' AND r.status='finished' AND r.finished IS NOT NULL",id)&&!paid(id,'saldo',u,value)?[bill(id,'saldo','Saldo da vistoria',value)]:[]
  }
@@ -77,13 +79,12 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   const kind=b.kind,p=prices()
   check(['busca','visita','cautelar','completa'].includes(kind),'Serviço inválido')
   const parent=kind==='visita'?activeCase(b.caseId):null
-  const email=parent?one('SELECT email FROM users WHERE id=?',parent.buyer).email:clean(b.email,200).toLowerCase()
-  check(emailRE.test(email)&&email!==ownerEmail,'Informe a conta Google do cliente')
+  const email=parent?one('SELECT email FROM users WHERE id=?',parent.buyer).email:null
   const day=kind==='busca'?'':clean(b.day,10)
   if(day)check(/^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().startsWith(day),'Data inválida')
   const price=parent?0:amount(p[kind],'serviço')
   check(parent||price>(kind==='busca'?0:8000),'Confira o preço no painel')
-  const offer={kind,price,mechanical:p.completa,caseId:parent?.target||'',day,travel:kind==='busca'?0:amount(b.travel,'deslocamento')}
+  const offer={kind,price,mechanical:p.completa,caseId:parent?.target||'',day,fee:VISIT_FEE,travel:kind==='busca'?0:VISIT_FEE}
   const raw=token(),id=uid()
   run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
   return {id,url:'/assinar#novo='+raw,...offer}
@@ -93,9 +94,9 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   const t=l.id,k=o.kind,child=k==='visita',day=o.day.split('-').reverse().join('/')
   const date=new Date().toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),local=date+', Jaboatão dos Guararapes - PE'
   const name=clean(b.name),phone=digits(b.phone),idn=digits(b.cpf)
-  check(cpf(idn)&&/^\d{10,11}$/.test(phone)&&b.email===me.email,'Confira o CPF, o telefone com DDD e o e-mail Google.')
+  check(cpf(idn)&&/^\d{10,11}$/.test(phone)&&(!b.email||b.email===me.email),'Confira o CPF, o telefone com DDD e o e-mail Google.')
   const vars={'nome completo':name,'nome':name,CPF:idn,'telefone/e-mail':phone+' / '+me.email,'fundador ou representante autorizado':'Representante identificado no registro de assinatura','data da contratação':date,'data e local':local}
-  const quote={price:o.price,mechanical:o.mechanical,travel:o.travel,credit:0,creditId:null}
+  const quote={fee:o.fee,price:o.price,mechanical:o.mechanical,travel:o.travel,credit:0,creditId:null}
   function issue(kind,fields,meta,email=null,extra=''){
    const id=uid(),body=approvedTemplate(kind,{...fields,'número do contrato':id,'código':id},quote)+extra+'\n\nAssinatura eletrônica na plataforma INSPECAR. '+consent
    run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,email,now(),JSON.stringify(quote))
@@ -174,10 +175,22 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    if(action==='cancel')run('UPDATE intake SET expires=0 WHERE id=? AND done=0',txt(b.id))
    return send(all('SELECT id,email,offer,expires FROM intake WHERE expires>? AND done=0',now()).map(x=>({...x,...JSON.parse(x.offer)})))
   }
-  if(['open','generate','estimate'].includes(action)){
+  if(['open','bind','generate','estimate'].includes(action)){
    const l=one('SELECT * FROM intake WHERE hash=? AND expires>?',sha(txt(b.token,60)),now())
-   check(me.role==='client'&&l&&l.email===me.email,'Link indisponível. Confira o prazo e a conta Google.',403)
+   const unavailable='Link indisponível. Confira o prazo e a conta Google.'
+   check(me.role==='client'&&l,unavailable,403)
    const o=JSON.parse(l.offer)
+   // Older invites keep their required email. Only a new, unused offer can be claimed.
+   if(l.email===null&&!l.done&&!o.caseId&&o.fee!==undefined){
+    if(action==='open')return send({unbound:true,email:me.email,kind:o.kind})
+    check(action==='bind'&&b.confirm===true&&b.account===me.id,unavailable,403)
+    o.account=me.id
+    const changed=run('UPDATE intake SET email=?,offer=? WHERE id=? AND email IS NULL AND done=0 AND expires>?',me.email,JSON.stringify(o),l.id,now())
+    check(changed.changes===1,unavailable,409)
+    return send({ok:true})
+   }
+   check(l.email===me.email&&(!o.account||o.account===me.id),unavailable,403)
+   if(action==='bind')return send({ok:true})
    if(l.done){check(action==='open','Link já usado',409);return send({id:by(o.caseId||l.id,o.caseId?'busca':o.kind).id})}
    if(action==='open')return send({...o,fuels,lookup:prices().placa})
    if(action==='estimate')return send({credit:o.kind==='completa'?credit(me.id,plate(b.plate))?.value||0:0})

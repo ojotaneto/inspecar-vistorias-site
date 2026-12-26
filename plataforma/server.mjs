@@ -1,3 +1,4 @@
+import {VISIT_FEE} from './digital.mjs'
 import {mercado} from './mercado.mjs'
 import {identity} from './google.mjs'
 import {createLaudos} from './laudos.mjs'
@@ -475,7 +476,7 @@ const server=http.createServer(async(q,r)=>{
  const credit=b.credit?one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída' AND paid IS NOT NULL",b.credit,client,target.plate):null
  check(quote?(!b.credit||credit):credit,'Selecione a consulta paga da mesma placa')
  if(credit)check(!one('SELECT visit FROM agreements WHERE credit=?',credit.id),'Crédito já usado')
- const travel=money(b.travel),deposit=quote?8000:p.sinal,price=quote?.price??p[service];money(travel+deposit)
+ const travel=quote?.travel??VISIT_FEE,deposit=8000,price=quote?.price??p[service];money(travel+deposit)
  if(quote)check(quote.travel===travel&&quote.creditId===(credit?.id||null),'Valores devem coincidir com o contrato assinado')
  check(price>deposit+(credit?.value||0))
  run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',ref,credit?.id||null,price,deposit,travel,txt(b.proof,500),Date.now())
@@ -486,7 +487,7 @@ const server=http.createServer(async(q,r)=>{
  check(a,'Reserva não encontrada');value=a.price-a.deposit-(a.credit?getOrder(a.credit)?.value||0:0)
  }
  }else {check(b.kind==='busca');if(agreementV3)check(agreementV3.verified,'Contrato CarHunter precisa estar assinado e conferido')}
- return send(await charge(client,b.kind,item(service).title+' • '+b.kind,value,target.plate||'',ref))
+ return send(await charge(client,b.kind,item(service).title+' • '+(b.kind==='sinal'&&(!quote||quote.fee)?'Sinal e custos operacionais + deslocamento':b.kind),value,target.plate||'',ref))
  }
  if(path==='/admin/release'){
  const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)

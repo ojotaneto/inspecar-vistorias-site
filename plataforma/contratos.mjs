@@ -1,4 +1,4 @@
-import {digitalFlow} from './digital.mjs'
+import {digitalFlow,VISIT_FEE} from './digital.mjs'
 import {randomUUID as uid,randomBytes,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 const templates=JSON.parse(readFileSync(new URL('./contratos-padrao.json',import.meta.url),'utf8'))
@@ -69,6 +69,11 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  function storeFile(c,stage,b,actor){const id=uid(),storage=uid();vault.fileWrite(storage,b);run('INSERT INTO contract_files_v3 VALUES(?,?,?,?,?,?,?)',id,c,stage,storage,sha(b),actor,now());return sha(b)}
  const approvedTemplate=(kind,vars,quote)=>{
   let text=templates[kind].body
+  const fee=quote.fee?'Custos operacionais + deslocamento':'Deslocamento'
+  const condition=quote.fee
+   ?fee+' de '+br(quote.fee)+' por vistoria, '+(kind==='busca'?'cobrados a cada atendimento, sem acréscimo na contratação inicial do pacote.':'pagos na reserva junto com o sinal. Essa taxa não será cobrada novamente no saldo.')
+   :'A taxa de deslocamento de ida e volta será cobrada separadamente do valor do serviço e informada previamente ao contratante.'
+  text=text.replaceAll('[taxa de atendimento]',fee).replaceAll('[condição da taxa]',condition)
   text=text.replaceAll('R$ 349,90',br(quote.price??34990)).replaceAll('R$ 1.489,90',br(quote.price??148990)).replaceAll('R$ 889,00',br(kind==='busca'?quote.mechanical:quote.price??88900))
   if(kind==='cautelar'||kind==='completa'){
    const values=[quote.price,quote.credit,8000,quote.travel,quote.price-8000-quote.credit]
@@ -92,8 +97,9 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   const buyerVars={'nome completo':person.name,'CPF':cpf,'telefone/e-mail':contact,'fundador ou representante autorizado':field(b,'representative','Representante da INSPECAR',150),'data da contratação':d,'data e local':'[assinatura eletrônica: data do certificado]','nome':person.name}
   // O campo data e local é preenchido pela data do contrato e a cidade-base, não por um certificado futuro.
   buyerVars['data e local']=d+', Jaboatão dos Guararapes - PE'
-  const quote={price:kind==='case'?amount(p.busca,'CarHunter'):v.caseId?0:amount(p[v.service],'vistoria'),mechanical:amount(p.completa,'vistoria mecânica'),travel:kind==='visit'?amount(b.travel??0,'deslocamento'):0,credit:0,creditId:null}
-  if(v&&!v.caseId&&b.credit){check(v.service==='completa','Consulta separada na cautelar');const cr=one("SELECT * FROM orders WHERE id=? AND user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL",b.credit,person.id,v.plate);check(cr&&!one('SELECT 1 FROM agreements WHERE credit=? AND visit<>?',cr.id,target),'Consulta não disponível');quote.credit=cr.value;quote.creditId=cr.id}
+  const previousQuote=v&&!v.caseId?by(target,v.service):null
+  const quote=previousQuote?JSON.parse(previousQuote.quote):{fee:VISIT_FEE,price:kind==='case'?amount(p.busca,'CarHunter'):v.caseId?0:amount(p[v.service],'vistoria'),mechanical:amount(p.completa,'vistoria mecânica'),travel:kind==='visit'?VISIT_FEE:0,credit:0,creditId:null}
+  if(v&&!v.caseId&&!previousQuote&&b.credit){check(v.service==='completa','Consulta separada na cautelar');const cr=one("SELECT * FROM orders WHERE id=? AND user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL",b.credit,person.id,v.plate);check(cr&&!one('SELECT 1 FROM agreements WHERE credit=? AND visit<>?',cr.id,target),'Consulta não disponível');quote.credit=cr.value;quote.creditId=cr.id}
   if(v&&!v.caseId){check(quote.price>8000+quote.credit,'Valor incompatível com sinal e consulta');const previous=one('SELECT * FROM agreements WHERE visit=?',target);if(previous)check(previous.price===quote.price&&previous.deposit===8000&&previous.travel===quote.travel&&previous.credit===quote.creditId,'Valores diferentes da reserva anterior. Confira a cobrança existente.')}
   const create=(k,vars,q,sellerEmail=null)=>{
    check(!by(target,k),'Contrato já gerado para este registro')

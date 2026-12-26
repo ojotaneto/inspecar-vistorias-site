@@ -42,7 +42,7 @@ try{
  assert.equal((await buyer(cpath('mine')))[0].verified,true)
  await a('/api/laudos/template',{kind:'cautelar',body:'Estrutura | Longarina',approved:true})
  await a('/admin/release',{id:v},400)
- const deposit=await a('/admin/bill',{user,ref:v,kind:'sinal',accepted:true,proof:'teste',travel:1200,credit:''});assert.equal(deposit.value,9200)
+ const deposit=await a('/admin/bill',{user,ref:v,kind:'sinal',accepted:true,proof:'teste',travel:1200,credit:''});assert.equal(deposit.value,18000)
  await buyer('/api/check',{id:deposit.id,simulate:true});await a('/api/laudos/start',{id:v})
  await a('/api/laudos/finish',{id:v,revision:0,answers:{0:{status:'OK'}},vehicle:'Teste',km:'10000',conclusion:'Aprovado',notes:'Teste'})
  const report=(await a('/api/laudos/data')).visits.find(x=>x.id===v).pdfId

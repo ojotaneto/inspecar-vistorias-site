@@ -125,7 +125,7 @@ try{
  const v={user,service:'completa',day:'2027-01-01',plate,status:'Agendada'}
  const {id}=await a('/admin/visit',v)
  const bill=kind=>a('/admin/bill',{user,ref:id,kind,accepted:true,proof:'Contrato teste',credit:pay.id,travel:1200})
- const deposit=await bill('sinal');assert.equal(deposit.value,9200)
+ const deposit=await bill('sinal');assert.equal(deposit.value,18000)
  await confirm(deposit.id)
  await a('/admin/bill',{user,ref:id,kind:'saldo'},400)
  await a('/admin/visit',{...v,id,status:'Realizada'},400)
@@ -199,6 +199,6 @@ try{
  const book=await a('/admin/upload?title=Ebook&type=ebook&ext=pdf&parent=guia',pdf)
  await confirm((await c('/api/buy',{id:'guia',expected:499})).id);await c('/file/'+book.id)
  await c('/api/buy',{id:'app',expected:1990},400)
- assert.equal((await a('/admin/data')).orders.filter(x=>x.paid).reduce((n,o)=>n+o.value,0),95589)
+ assert.equal((await a('/admin/data')).orders.filter(x=>x.paid).reduce((n,o)=>n+o.value,0),104389)
  console.log('OK • conta, acesso, consulta, sinal, saldo, laudo, CarHunter, preços, cursos, PDF e receita')
 }finally{child.kill();await new Promise(r=>child.once('exit',r));rmSync(dir,{recursive:true,force:true})}

@@ -12,8 +12,18 @@ const a=session(),buyer=session(),seller=session(),outsider=session(),guest=sess
 import {mercado} from './mercado.mjs'
 const dig=(session,path,b,status)=>session('/api/contracts/digital/'+path,b,status)
 const create=async(kind,more={})=>{
- const link=await dig(a,'create',{email:'buyer@example.org',kind,travel:1100,day:'2027-04-01',...more})
- return {token:link.url.split('=')[1]}
+ const link=await dig(a,'create',{kind,day:'2027-04-01',...more})
+ assert.equal(link.travel,kind==='busca'?0:10000)
+ const body={token:link.url.split('=')[1]}
+ if(kind!=='visita'){
+  assert.equal((await dig(buyer,'open',body)).unbound,true)
+  const account=(await buyer('/api/start')).me.id
+  await dig(outsider,'bind',{...body,account,confirm:true},403)
+  await dig(buyer,'generate',{...form,...body},403)
+  await dig(buyer,'bind',{...body,account,confirm:true})
+ }
+ await dig(outsider,'open',body,403)
+ return body
 }
 const form={name:'Teste Neto',phone:'81912345678',email:'buyer@example.org',cpf:'52998224725',plate:'ABC1D23',vehicle:'Modelo 2024',place:'Recife',sellerEmail:'seller@example.org',sellerName:'Teste',sellerPhone:'81912345678',fuel:'Híbrido flex'}
 const signDoc=(s,c,more={},status)=>dig(s,'sign',{id:c.id,hash:c.hash,accept:true,name:s===a?'Representante':form.name,cpf:s===a?'11144477735':form.cpf,...more},status)
@@ -32,7 +42,11 @@ const pay=async(id,kind,value)=>{
 try{
  await start();await google(a,owner,'owner');await google(buyer,form.email,'buyer');await google(outsider,'outsider@example.org','outsider')
  await dig(guest,'create',{},401);await dig(outsider,'create',{},404)
- const link=await create('completa')
+ const link=await create('completa',{email:'ignored@example.org',travel:1})
+ const linked=(await dig(a,'links',{})).find(x=>x.kind==='completa')
+ assert.equal(linked.email,form.email)
+ await dig(outsider,'bind',{...link,account:(await outsider('/api/start')).me.id,confirm:true},403)
+ await dig(buyer,'generate',{...form,...link,email:'spoof@example.org'},400)
  await dig(outsider,'open',link,403)
  await a('/admin/item',{id:'completa',price:99000})
  assert.equal((await dig(buyer,'open',link)).price,88900)
@@ -42,7 +56,7 @@ try{
  const {id}=await dig(buyer,'generate',{...form,...link,price:1})
  await dig(buyer,'generate',{...form,...link},409)
  const c=await get(buyer,id),v=c.target
- assert(c.body.includes('769,10'));assert(!c.body.includes('100,00'))
+ assert(c.body.includes('769,10'));assert(c.body.replaceAll(' ',' ').includes('Custos operacionais + deslocamento de R$ 100,00'));assert(!c.body.includes('endoscopia opcional'))
  await signDoc(outsider,c,{},404);await signDoc(buyer,c,{hash:'bad'},409)
  await signDoc(buyer,c);await signDoc(buyer,c,{},409)
  await signDoc(a,await get(a,id))
@@ -52,7 +66,7 @@ try{
  await signDoc(seller,await get(seller,s.id),{km:'50200',document:form.cpf,plugs:'on'})
  await a('/api/laudos/start',{id:v},400)
  await a('/admin/included-query',{id:v},409)
- await pay(id,'sinal',9100)
+ await pay(id,'sinal',18000)
  await buyer('/admin/included-query',{id:v},404)
  assert.equal((await a('/admin/included-query',{id:v})).result,(await buyer('/api/check',{id:o.id})).result)
  await dig(buyer,'pay',{id,ref:v,kind:'saldo',value:76910,method:'pix'},409)
@@ -67,15 +81,17 @@ try{
  const l2=await create('cautelar')
  const second=await dig(buyer,'generate',{...form,...l2})
  assert((await get(buyer,second.id)).body.includes('269,90'))
+ await signDoc(buyer,await get(buyer,second.id));await signDoc(a,await get(a,second.id))
+ await pay(second.id,'sinal',18000)
  const diesel=await dig(buyer,'generate',{...form,...await create('completa'),fuel:'Diesel'})
  assert((await get(buyer,diesel.id)).body.includes('sem acesso à câmara'))
  assert.equal((await get(a,diesel.id)).quote.credit,0)
  const main=await dig(buyer,'generate',{...form,...await create('busca'),wish:'Corolla',budget:8000000})
  const ch=await get(buyer,main.id)
- await signDoc(buyer,ch);await signDoc(a,ch);await pay(ch.id,'busca',148990)
+ assert(ch.body.replaceAll(' ',' ').includes('R$ 100,00 por vistoria'));await signDoc(buyer,ch);await signDoc(a,ch);await pay(ch.id,'busca',148990)
  const visit=await create('visita',{caseId:ch.target})
  await dig(buyer,'generate',{...form,...visit})
- await pay(ch.id,'deslocamento',1100)
+ await pay(ch.id,'deslocamento',10000)
  const childVisit=(await buyer('/api/me')).visits.find(v=>v.newContract===ch.id)
  const auth=(await a('/api/contracts/admin')).find(x=>x.target===childVisit.id&&x.kind==='vendedor')
  const invite=(await a('/api/contracts/invite',{id:auth.id})).url.split('#')[1]

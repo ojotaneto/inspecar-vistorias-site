@@ -120,7 +120,7 @@ function render(){
   if(x.service==='completa')v.innerHTML+='<div class="panel"><h3>Histórico pela placa</h3><p>Usa a consulta abatida ou realiza a consulta incluída pela INSPECAR, sem cobrar o cliente.</p>'+button('Consultar ou ver resultado',"includedLookup('"+x.id+"')")+'<div id="included"></div></div>'
  }
  else if(!x.caseId){
- if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',[['nenhuma','Sem consulta anterior'],...D.orders.filter(o=>x.service==='completa'&&o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)])])+price('travel','Deslocamento',0)+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
+ if(!orders.length&&x.status==='Agendada')v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'sinal')+select('credit','Consulta a descontar',[['nenhuma','Sem consulta anterior'],...D.orders.filter(o=>x.service==='completa'&&o.user===x.user&&o.plate===x.plate&&o.status==='concluída').map(o=>[o.id,date(o.created)+' • '+br(o.value)])])+'<p>O valor da taxa segue o contrato emitido.</p>'+inp('proof','Referência do aceite do contrato')+'<label><input type="checkbox" name="accepted" required> Aceite já coletado</label>','Gerar sinal')
  if(x.status==='Realizada'&&!orders.some(o=>o.kind==='saldo'))v.innerHTML+=form('/admin/bill',hidden(x.user,x.id,'saldo'),'Cobrar saldo')
  v.innerHTML+=orderTable(orders)}
  if(x.status==='Realizada')v.innerHTML+=form('/admin/release','','Liberar laudo após quitação',x.id)
