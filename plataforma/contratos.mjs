@@ -13,17 +13,77 @@ const validId=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/.test(x)
 const LIMIT=24*60*60*1000*7
 function signaturePdf(title,text,roles,code){
  const normalize=s=>String(s).replace(/[\u2010-\u2015]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[^\x20-\xff\n]/g,'?')
- const wrap=line=>{const a=[];line=normalize(line);while(line.length>85){let n=line.lastIndexOf(' ',85);if(n<15)n=85;a.push(line.slice(0,n));line=line.slice(n).trimStart()}a.push(line);return a}
- const lines=text.split('\n').flatMap(wrap),pages=[]
- while(lines.length)pages.push(lines.splice(0,44))
- if(roles.length)pages.push(['ASSINATURAS ELETRÔNICAS','Documento '+code,'Assine pelo portal Gov.br com conta prata ou ouro.','Preserve o PDF original e não imprima ou converta.','','Use os espaços abaixo para posicionar as assinaturas digitais.',''])
+ // Helvetica WinAnsi advance widths in thousandths of an em.
+ const widths=[278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333, 400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611, 667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, 722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, 556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500]
+ const wrap=(line,size,max)=>{
+  const result=[]
+  let row='',used=0
+  for(const word of normalize(line).split(/\s+/)){
+   if(!word)continue
+   const width=c=>(widths[c.charCodeAt(0)-32]||1000)*size/1000
+   const length=[...word].reduce((n,c)=>n+width(c),0)
+   if(row&&used+width(' ')+length>max){result.push(row);row='';used=0}
+   if(row){row+=' ';used+=width(' ')}
+   for(const c of word){
+    if(used+width(c)>max){result.push(row);row='';used=0}
+    row+=c;used+=width(c)
+   }
+  }
+  if(row)result.push(row)
+  return result
+ }
+ const ink='0.086 0.094 0.106',muted='0.33 0.36 0.39',orange='0.91 0.365 0.145',white='1 1 1'
+ const rect=(x,y,w,h,color)=>color+' rg '+x+' '+y+' '+w+' '+h+' re f'
+ const draw=(s,x,y,size,bold=false,color=ink)=>color+' rg BT /F'+(bold?2:1)+' '+size+' Tf '+x+' '+y+' Td <'+Buffer.from(normalize(s),'latin1').toString('hex')+'> Tj ET'
+ const pages=[[]]
+ let y=733
+ function room(height){
+  if(y-height<50){pages.push([]);y=733}
+ }
+ function add(...ops){pages.at(-1).push(...ops)}
+ for(const line of text.split('\n')){
+  if(!line.trim()){y-=5;continue}
+  const heading=/^(?:(\d{1,2})  (.+)|(Assinaturas|Assinaturas eletrônicas))$/.exec(line)
+  if(heading){
+   room(78)
+   if(y<733)y-=6
+   add(rect(40,y-21,515,27,'0.95 0.955 0.96'),rect(40,y-21,3,27,orange))
+   if(heading[1])add(draw(heading[1].padStart(2,'0'),52,y-12,11,true,'0.72 0.245 0.07'))
+   add(draw(heading[2]||heading[3],heading[1]?80:52,y-12,12,true))
+   y-=39
+   continue
+  }
+  const rows=wrap(line,10.6,508)
+  room(Math.min(rows.length,4)*14.7+6)
+  for(let j=0;j<rows.length;j++){
+   room(j===rows.length-2?30:15)
+   add(draw(rows[j],42,y,10.6))
+   y-=14.7
+  }
+  y-=5
+ }
+ if(roles.length){
+  pages.push([draw('Assinaturas eletrônicas',40,725,17,true),
+   draw('Assine pelo portal Gov.br com conta prata ou ouro.',40,697,11),
+   draw('Preserve o PDF original e não imprima ou converta.',40,679,11),
+   draw('Use os espaços abaixo para posicionar as assinaturas digitais.',40,661,11)])
+ }
  const obj=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
  const h=s=>Buffer.from(normalize(s),'latin1').toString('hex'),refs=[]
  for(let i=0;i<pages.length;i++){
   const p=obj.length+1,stream=p+1;refs.push(p+' 0 R')
-  let content=['BT /F2 16 Tf 40 797 Td <'+h('INSPECAR | '+title)+'> Tj ET','BT /F1 10 Tf 40 765 Td 15 TL',...pages[i].map((x,j)=>(j?'T* ':'')+'<'+h(x)+'> Tj'),'ET']
+  const category=title.includes('vendedor')?'AUTORIZAÇÃO':title.includes('Evidências')?'ASSINATURAS':'CONTRATO DE PRESTAÇÃO DE SERVIÇOS'
+  const mark='0 0 m 0 20 l 0 32.67 6.33 39 19 39 c 46 39 l 31 26.28 l 21 26.28 l 17 26.28 15 24.02 15 19.5 c 15 12.72 l h f'
+  const content=[
+   rect(0,760,595,82,ink),rect(0,757,595,3,orange),
+   'q '+orange+' rg 0.79 0 0 0.79 41 784 cm '+mark+' -1 0 0 -1 47.3 40.534 cm '+mark+' Q',
+   draw('Inspecar',86,792,22,true,white),
+   draw(category,302,811,9,true,'1 0.57 0.34'),draw(title,302,785,15,true,white),
+   ...pages[i],
+   rect(40,45,515,0.8,'0.8 0.81 0.82'),rect(40,45,39,2,orange),
+   draw('INSPECAR',40,26,9,true),draw(code,104,26,8.5,false,muted),
+   draw('Página '+(i+1)+' de '+pages.length,486,26,9,true)]
   if(i===pages.length-1)roles.forEach((x,j)=>{const y=595-j*145;content.push('0.65 G 40 '+(y-65)+' 510 86 re S','BT /F2 11 Tf 45 '+(y+30)+' Td <'+h(roleName[x])+'> Tj ET','BT /F1 9 Tf 45 '+(y-83)+' Td <'+h('Campo para posicionamento da assinatura digital no Gov.br')+'> Tj ET')})
-  content.push('BT /F1 9 Tf 40 34 Td <'+h('Documento '+code+' | Página '+(i+1)+' de '+pages.length)+'> Tj ET')
   const s=content.join('\n');obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+stream+' 0 R >>','<< /Length '+Buffer.byteLength(s)+' >>\nstream\n'+s+'\nendstream')
  }
  obj[1]='<< /Type /Pages /Kids ['+refs.join(' ')+'] /Count '+pages.length+' >>'
