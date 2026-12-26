@@ -1,0 +1,25 @@
+.ev-evidence{grid-column:1/-1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-width:100%;font-size:14px;line-height:1.45;margin-top:4px}
+details.ev-evidence{display:block}details.ev-evidence summary{cursor:pointer;color:#ffab80;padding:10px 0}
+.ev-evidence [hidden],.ev-cards:empty,.ev-status:empty,[data-ev-slot]:empty,[data-photos]:empty{display:none!important}
+.ev-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#checklistForm .ev-evidence button{font:600 14px/1.25 var(--brand-font,sans-serif);min-height:42px;display:inline-flex;justify-content:center;align-items:center;gap:7px;background:#282c31;border:1px solid #474d54;color:#ebedf1;padding:9px 12px;width:auto;max-width:100%;border-radius:9px;cursor:pointer;margin:0}
+#checklistForm .ev-evidence .ev-camera{color:#ffb28a;background:#36271f;border-color:#794227}
+.ev-evidence svg{flex:none}
+.ev-evidence[inert] .ev-actions{opacity:.6}
+.ev-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(165px,100%),1fr));gap:10px}
+.ev-card{min-width:0;background:#181a1d;border:1px solid #383d43;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;overflow-wrap:anywhere}
+.ev-card a.ev-preview{display:block;width:100%;padding:0;border:0;aspect-ratio:4/3;margin:0;background:#101113;overflow:hidden}
+.ev-preview img{display:block;width:100%;height:100%;object-fit:contain}
+#checklistForm .ev-evidence .ev-card label{display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px;font-weight:600;font-size:14px;min-height:45px;margin:0;flex-direction:row;width:auto;line-height:1.25}
+#checklistForm .ev-evidence input[type=checkbox]{accent-color:#ed682d;width:21px!important;height:21px!important;min-height:0;flex:none;padding:0;margin:0;appearance:auto}
+#checklistForm .ev-evidence .ev-remove{min-height:38px;border:0;border-top:1px solid #34383d;border-radius:0;color:#ffada0;font-size:13px;background:transparent}
+.ev-question{display:flex;flex-wrap:wrap;padding:10px;gap:8px}
+.ev-card>b,.ev-card small{padding:9px 10px;font-size:13px}
+.ev-status,.ev-evidence .ev-hint{font-size:13px;line-height:1.5;color:#bcc1cb;font-weight:400;overflow-wrap:anywhere}
+.ev-status{color:#ffb78a}
+@media(max-width:420px){#checklistForm .ev-evidence .ev-actions button{padding:8px;font-size:13px}.ev-actions{gap:6px}}
+.ev-cards{grid-template-columns:repeat(auto-fill,minmax(min(144px,100%),1fr))}
+#checklistForm .ev-evidence .ev-card label{font-size:13px;padding:8px;gap:6px}
+.ev-cards .ev-card:only-child{max-width:210px}
+#checklistForm .ev-evidence :is(input,button,a){scroll-margin-bottom:125px}
+.ev-evidence .ev-card b{overflow-wrap:anywhere}

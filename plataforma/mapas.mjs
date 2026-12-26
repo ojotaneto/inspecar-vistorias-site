@@ -56,8 +56,8 @@ export function reportMaps({db,run,one,folder,vault,check}){
 }
 
 // One plate per view, with the graphic repeated when the list of findings spans several pages.
-export function appendMaps(views,plate,obj,refs,hex){
- if(!views.length)return
+export function appendMaps(views,plate,obj,refs,hex,photos=[]){
+ if(!views.length&&!photos.length)return
  const bold=obj.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
  const dark='0.09 0.10 0.12',grey='0.30 0.33 0.37',accent='0.91 0.36 0.14'
  const rgb=c=>ink.colors[c].match(/\w\w/g).map(v=>(parseInt(v,16)/255).toFixed(3)).join(' ')
@@ -107,6 +107,26 @@ export function appendMaps(views,plate,obj,refs,hex){
    obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /B '+bold+' 0 R >> /XObject << /Car '+img+' 0 R >> >> /Contents '+(obj.length+2)+' 0 R >>',{stream})
   }
  })
+ // Two uncropped photographs per A4 page. Only explicitly released images are passed in.
+ for(let first=0;first<photos.length;first+=2){
+  let stream=block(0,765,595,77,dark)+block(39,783,4,38,accent)+text(54,810,'INSPECAR    /    LAUDO DE VISTORIA',10,'1 0.64 0.4','B')+
+   text(54,784,'Registro fotográfico',20,'1 1 1','B')+text(476,790,plate,14,'1 1 1','B')
+  const group=photos.slice(first,first+2),images=[]
+  group.forEach(({w,h,load,target},i)=>{
+   const bytes=load()
+   const ref=obj.push('<< /Type /XObject /Subtype /Image /Width '+w+' /Height '+h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+bytes.length+' >>\nstream\n'+bytes.toString('latin1')+'\nendstream')
+   images.push('/Foto'+i+' '+ref+' 0 R')
+   const top=737-i*345,height=group.length===1?614:268
+   const scale=Math.min(515/w,height/h),bottom=top-49-height
+   stream+=block(40,top-4,4,14,accent)+text(52,top,'FOTO '+String(first+i+1).padStart(2,'0'),10,grey,'B')
+   lines(target.label,62).forEach((line,j)=>{stream+=text(117,top-13*j,line,10,dark,'B')})
+   stream+=block(40,bottom,515,height,'0.96 0.96 0.96')+
+    'q '+[scale*w,0,0,scale*h,(595-scale*w)/2,bottom+(height-scale*h)/2].join(' ')+' cm /Foto'+i+' Do Q\n'
+  })
+  stream+=block(40,45,515,0.7,'0.82 0.84 0.86')+text(40,27,'INSPECAR    /    '+plate,9,grey,'B')+'%PAGE%'
+  refs.push((obj.length+1)+' 0 R')
+  obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /B '+bold+' 0 R >> /XObject << '+images.join(' ')+' >> >> /Contents '+(obj.length+2)+' 0 R >>',{stream})
+ }
  for(let i=0;i<refs.length;i++){
   const j=parseInt(refs[i])
   if(!obj[j].stream)continue

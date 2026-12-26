@@ -28,6 +28,7 @@ function installBodyMap(form,id,revision,request){
     <div class="map-top"><strong></strong><button type="button" data-erase>Apagar marcação</button></div>
     <label>Peça<input data-part maxlength="65" placeholder="Ex. Capô"></label>
     <label>Apontamento<textarea rows="2" data-note maxlength="400" placeholder="Descreva o que foi identificado"></textarea></label>
+    <div data-ev-slot></div>
     <label class="map-join"><input type="checkbox" data-join> Pintar outras áreas desta mesma peça</label>
    </div>
    <p class="map-foot">Use “Salvar rascunho” no checklist para guardar as marcações.</p>
@@ -88,7 +89,7 @@ function installBodyMap(form,id,revision,request){
   })
  }
  function select(m){
-  current=m;el('join').checked=false
+  current=m;form.showPhotos(m);el('join').checked=false
   el('detail').hidden=!m;el('tip').hidden=!!m
   if(m){
    color=m.color;el('part').value=m.part;el('note').value=m.note
@@ -162,6 +163,10 @@ function installBodyMap(form,id,revision,request){
  el('no').onclick=()=>el('ask').hidden=true
  el('yes').onclick=()=>{
   if(pending)return
+  for(const m of view.marks){
+   select(m)
+   if(!form.canRemoveMark(m)){el('ask').hidden=true;return}
+  }
   views.splice(views.indexOf(view),1);changed();open(views[0])
  }
  el('title').oninput=e=>{view.title=e.target.value;tabs()}
@@ -192,13 +197,19 @@ function installBodyMap(form,id,revision,request){
   m.points.push(p);history.push({m,p});draw();select(m);el('join').checked=!!join;changed()
  }
  el('erase').onclick=()=>{
+  if(!form.canRemoveMark(current))return
   view.marks.splice(view.marks.indexOf(current),1)
   history=history.filter(x=>x.m!==current);select(null);draw();changed()
  }
  el('undo').onclick=()=>{
   const last=history.pop()
   if(!last){say('Nenhuma pintura nova nesta vista. Selecione uma peça para apagar a marcação.');return}
-  const m=last.m;m.points.splice(m.points.indexOf(last.p),1)
+  const m=last.m
+  if(m.points.length===1){
+   select(m)
+   if(!form.canRemoveMark(m)){history.push(last);return}
+  }
+  m.points.splice(m.points.indexOf(last.p),1)
   if(!m.points.length)view.marks.splice(view.marks.indexOf(m),1)
   select(m.points.length?m:null);draw();changed()
  }
@@ -216,6 +227,8 @@ function installBodyMap(form,id,revision,request){
  }
  request('/api/laudos/mapas?id='+encodeURIComponent(id)).then(res=>{
   if(res.revision!==revision)throw Error('O laudo mudou. Atualize a página para ver a versão atual.')
-  views=res.maps;pending=false;open(views[0])
+  views=res.maps
+  installPhotos(form,id,revision,views,res.photos)
+  pending=false;open(views[0])
  }).catch(e=>{failed=true;say(e.message)})
 }

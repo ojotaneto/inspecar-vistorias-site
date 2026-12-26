@@ -106,7 +106,7 @@
   if(!r)return p.ready?act('start','Iniciar vistoria'):'<p>Para iniciar, são necessárias as assinaturas do cliente, da INSPECAR e do vendedor, além do pagamento inicial.</p>'
   if(p.deleted)return '<p>Laudo excluído.</p>'
   const remove=v.owner?`<details><summary>Excluir laudo</summary><form id="remove">${field('reason','Motivo da exclusão')}<button class="secondary">Excluir laudo</button></form></details>`:''
-  if(p.finished)return row('Parecer',r.conclusion)+`<p>${safe(r.notes)}</p>`+(r.canSee?link('/api/laudos/pdf?id='+id,'Baixar laudo em PDF')+`<form id="video">${field('video','Vídeo no YouTube','url',r.video)}<button class="secondary">Vincular vídeo</button></form>`:'')+(p.canRelease?act('release','Liberar laudo ao cliente'):'')+remove
+  if(p.finished)return row('Parecer',r.conclusion)+`<p>${safe(r.notes)}</p>`+(r.canSee?link('/api/laudos/pdf?id='+id,'Baixar laudo em PDF')+'<div data-photos></div>'+`<form id="video">${field('video','Vídeo no YouTube','url',r.video)}<button class="secondary">Vincular vídeo</button></form>`:'')+(p.canRelease?act('release','Liberar laudo ao cliente'):'')+remove
   if(!r.editable)return '<p>Em elaboração por outro avaliador.</p>'
   return `<form id="checklistForm"><b>Checklist v${r.template_version} · ${Object.keys(r.answers).length} de ${r.checklist.length} salvos</b>
     ${field('vehicle','Veículo completo','text',r.vehicle||v.vehicle)}${field('km','Quilometragem informada','text',r.km||v.seller.km)}
@@ -141,6 +141,7 @@
     section('docs','Contratos e assinaturas',documents())+section('money','Financeiro',finance())+(v.buyer?help():'')+section('report',v.buyer?'Laudo da vistoria':'Checklist e laudo',report())
   }
   root.innerHTML=heading+overview+`<div class="layout">${steps()}<div class="blocks">${blocks}</div></div>`
+  if(root.querySelector('[data-photos]'))showReportPhotos(root.querySelector('[data-photos]'),id,api)
   if($('checklistForm'))installBodyMap($('checklistForm'),id,v.report.revision,api)
   for(const key of (keep?opened:[v.pending||v.agreement?.sign?'docs':v.report?.editable?'report':'money']))if($(key))$(key).open=true
   if(v.delivery&&$('seller-dispatch')){
@@ -238,10 +239,10 @@
     await digital('sign',{id:v.contractId,name:b.name,cpf:b.cpf,accept:b.accept==='on',hash:v.agreement.hash})
    }else if(key==='checklistForm'){
     const action=e.submitter?.value==='finish'?'finish':'save'
-    const maps=f.getMaps(action==='finish')
+    const maps=f.getMaps(action==='finish'),photos=f.getPhotos(maps)
     if(action==='finish'&&!confirm('Finalizar a vistoria e gerar o laudo?'))return
     const answers=Object.fromEntries(v.report.checklist.map((_,i)=>[i,{status:b['status_'+i],note:b['note_'+i]}]))
-    await api('/api/laudos/'+action,{id,revision:v.report.revision,maps,answers,km:b.km,vehicle:b.vehicle,notes:b.notes,conclusion:b.conclusion})
+    await api('/api/laudos/'+action,{id,revision:v.report.revision,maps,photos,answers,km:b.km,vehicle:b.vehicle,notes:b.notes,conclusion:b.conclusion})
    }else if(key==='remove'){
     if(!confirm('Excluir o acesso ao laudo?'))return
     await api('/api/laudos/delete',{id,reason:b.reason})

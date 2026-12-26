@@ -198,15 +198,41 @@ try{
  for(const bad of [{data:'ABCD'},{w:65000},{marks:[mark,mark]},{marks:[{...mark,points:[0]}]}]){
   await a('/api/laudos/save',{...reportInput,maps:[{...vista,...bad}]},400)
  }
- await a('/api/laudos/save',{...reportInput,maps:[vista]})
- assert.deepEqual(await a(route),{revision:1,maps:[vista]})
- await a('/api/laudos/finish',{...reportInput,revision:1},409)
+ // Local 8 x 8 JPEG from a blank canvas. No customer files or external services.
+ const photoBytes=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z','base64')
+ const photoUrl='/api/laudos/foto?id='+v,attach=photoUrl+'&revision=0',jpeg={'Content-Type':'image/jpeg'}
+ await guest(photoUrl,null,401);await buyer(photoUrl,null,404);await inspector(photoUrl,null,404)
+ await buyer(attach,photoBytes,404,jpeg)
+ await a(attach,Buffer.from('not a photo'),400,jpeg)
+ await a(attach,photoBytes,400)
+ await a(attach,photoBytes.subarray(0,-2),400,jpeg)
+ await a(attach,Buffer.alloc(1024*1024+1),413,jpeg)
+ const privatePhoto={...await a(attach,photoBytes,200,jpeg),item:0,include:false}
+ const shown={...await a(attach,photoBytes,200,jpeg),view:0,mark:0,include:true}
+ const photos=[privatePhoto,shown]
+ for(const bad of [[shown,shown],[{...privatePhoto,item:900}],[{...shown,view:1}],[{...shown,include:'yes'}]]){
+  await a('/api/laudos/save',{...reportInput,maps:[vista],photos:bad},bad[0]===shown?409:400)
+ }
+ await a('/api/laudos/save',{...reportInput,maps:[vista],photos})
+ const draft=await a(route)
+ assert.equal(draft.revision,1)
+ assert.deepEqual(draft.maps,[vista])
+ assert.deepEqual(draft.photos.map(({label,...rest})=>rest),photos)
+ assert(readFileSync(join(dir,'teste',privatePhoto.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
+ await a(attach,photoBytes,409,jpeg)
+ const privateUrl=photoUrl+'&file='+privatePhoto.file
+ await buyer(privateUrl,null,404);await inspector(privateUrl,null,404)
+ await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista]},409)
  await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[]}]},400)
- await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
+ await a('/api/laudos/finish',{...reportInput,photos,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
  const mapPdf=await a('/api/laudos/pdf?id='+v)
- assert(mapPdf.includes(Buffer.from('/Count 3 ')))
- assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,3)
+ assert(mapPdf.includes(Buffer.from('/Count 4 ')))
+ assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,4)
+ assert.equal(mapPdf.toString('latin1').split('/DCTDecode').length,2)
  assert(mapPdf.includes(Buffer.from(Buffer.from(mark.part,'latin1').toString('hex'))))
+ assert.equal((await a(photoUrl)).photos.length,2)
+ assert.equal((await a(privateUrl)).readUInt16BE(0),0xffd8)
+ await a(attach,photoBytes,409,jpeg)
  await a(route,null,404)
   await a('/admin/release',{id:v},400)
  assert.equal((await buyer(uri)).file,null)
@@ -217,6 +243,7 @@ try{
  await a('/admin/release',{id:v})
  assert((await buyer(uri)).file)
  assert.deepEqual(await buyer('/file/'+(await buyer(uri)).file),mapPdf)
+ await buyer(privateUrl,null,404)
  assert((await buyer('/api/me')).visits[0].report)
  const l2=await create('cautelar')
  const second=await dig(buyer,'generate',{...form,...l2})
