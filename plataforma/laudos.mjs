@@ -59,7 +59,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  function canWork(id,me,owner){const v=visit(id),j=job(id);check(v&&(owner||(me?.role==='inspector'&&j?.assignee===me.email)),'Vistoria não encontrada',404);return v}
  function canOwner(owner){check(owner,'Somente o proprietário',404)}
  const summary=id=>{const j=job(id),r=report(id);return {assignee:j?.assignee||'',newContracts:contracts.visitState(visit(id)),contract:!!j?.contract,verified:ready(id),required:j?.required?JSON.parse(j.required):[],documents:all('SELECT kind,hash,uploaded,actor FROM inspection_documents WHERE visit=?',id),report:r?{...r,checklist:JSON.parse(r.checklist),answers:JSON.parse(r.answers)}:null}}
- const detail=(id,owner)=>{const x=summary(id);x.delivery=contracts.staffDelivery(id);if(!owner){delete x.documents;delete x.required}return x}
+ const detail=(id,owner)=>{const x=summary(id);x.digital=contracts.digitalTarget(id);x.delivery=contracts.staffDelivery(id);if(!owner){delete x.documents;delete x.required}return x}
  const upload=async q=>{let n=0;const a=[];for await(const c of q){n+=c.length;check(n<=10*1024*1024,'Arquivo de até 10 MB');a.push(c)}const b=Buffer.concat(a);check(b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes(Buffer.from('%%EOF')),'Envie o PDF digital original');return b}
  function download(r,buf,name,inline=false){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(inline?'inline':'attachment')+'; filename="'+name+'.pdf"','Content-Length':buf.length,'Cache-Control':'no-store'});r.end(buf)}
  async function handle({q,r,url,path,post,me,owner,send}){

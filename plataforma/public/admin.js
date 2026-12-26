@@ -110,7 +110,7 @@ function render(){
  }
  if(tab==='visits'){
  const x=D.visits.find(x=>x.id===selected)||{}
- if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><a class="cta" href="/contratos-admin">Criar link de contratação</a>'+visitTable(D.visits);return}
+ if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><a class="cta" href="/contratos-admin">Criar link de contratação</a>'+((D.pendingVisits||[]).length?'<h2>Links em andamento</h2>'+table('Data|Serviço|Situação|',D.pendingVisits.map(x=>[x.day?x.day.split('-').reverse().join('/'):'A definir',x.kind==='visita'?'CarHunter':prod(x.kind),'Link criado · #'+esc(x.id.slice(0,8)),'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>'])):'')+'<h2>Vistorias</h2>'+visitTable(D.visits);return}
  v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+(x.id?'<a class="minor" href="/contratos-admin?target='+encodeURIComponent(x.id)+'">Contratos e assinaturas</a>':'')+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
  if(x.id&&x.status!=='Liberada'){
  const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
@@ -134,7 +134,7 @@ function render(){
  }
 }
 function hidden(user,ref,kind){return '<input type="hidden" name="user" value="'+user+'"><input type="hidden" name="ref" value="'+ref+'"><input type="hidden" name="kind" value="'+kind+'">'}
-function visitTable(rows){return table('Data|Cliente|Placa|Serviço|Situação|',rows.map(x=>[x.day.split('-').reverse().join('/'),client(x.user),esc(x.plate),x.caseId?'CarHunter':prod(x.service),x.status,x.status==='Liberada'?'Concluída':button('Gerenciar',"go('visits','"+x.id+"')")]))}
+function visitTable(rows){return table('Data|Cliente|Placa|Serviço|Situação|',rows.map(x=>[x.day.split('-').reverse().join('/'),client(x.user),esc(x.plate),x.caseId?'CarHunter':prod(x.service),x.status,D.digital.includes(x.id)?'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>':x.status==='Liberada'?'Concluída':button('Gerenciar',"go('visits','"+x.id+"')")]))}
 function fileList(id){return D.files.filter(x=>x.parent===id).map(x=>'<a class="minor" href="/file/'+x.id+'" target="_blank">'+esc(x.title)+'</a>').join(' ')}
 function upload(id,type){return form('/admin/upload',inp('title',type==='lesson'?'Nome da aula':'Título do PDF')+'<label>Arquivo de até 1 GB<input required name="file" type="file" accept="'+(type==='lesson'?'.pdf,.webm,.mp4':'.pdf')+'"></label><input type="hidden" name="parent" value="'+id+'"><input type="hidden" name="type" value="'+type+'">','Enviar arquivo')}
 document.addEventListener('submit',async e=>{
@@ -161,7 +161,7 @@ document.addEventListener('submit',async e=>{
  tell(path==='/admin/bill'?'Cobrança disponível em Minha conta • Pagamentos.':'Salvo.')
  }catch(err){tell(err.message);b.disabled=false;b.textContent='Tentar novamente'}finally{pending.remove()}
 })
-go()
+go(new URLSearchParams(location.search).get('aba')==='visitas'?'visits':tab)
 
 async function removePhoto(id,photo){
  if(!confirm('Remover esta foto da vitrine?'))return

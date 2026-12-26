@@ -251,7 +251,16 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   if(path==='/api/contracts/mine'&&!post){auth();return send(owner?ownerRows():mine(me))}
   if(path==='/api/contracts/admin'&&!post){admin();return send(ownerRows())}
   if(path==='/api/contracts/document'){
-   auth();const id=url.searchParams.get('id'),stage=url.searchParams.get('stage'),c=record(id),who=c&&role(c,me,owner)
+   const id=url.searchParams.get('id'),stage=url.searchParams.get('stage'),c=record(id)
+   // Acesso de leitura limitado ao contrato da vistoria atribuída.
+   const visit=url.searchParams.get('visit')
+   if(!post&&me?.role==='inspector'&&visit&&['original','buyer','company'].includes(stage)){
+    const v=one('SELECT v.* FROM visits v JOIN inspection_jobs j ON v.id=j.visit WHERE v.id=? AND j.assignee=?',visit,me.email)
+    check(v&&digital.target(visit)&&c&&contractForVisit(v)?.id===id&&!one("SELECT 1 FROM structured_reports WHERE visit=? AND status='deleted'",visit),'Documento indisponível',404)
+    const f=doc(id,stage);check(f,'Documento indisponível',404)
+    return download(r,vault.fileRead(f.storage),'inspecar-'+c.kind+'-'+stage)
+   }
+   auth();const who=c&&role(c,me,owner)
    check(who,'Documento indisponível',404)
    if(!post){check(stage!=='validation'||owner,'Documento indisponível',404);const f=doc(id,stage);check(f,'Documento indisponível',404);return download(r,vault.fileRead(f.storage),'inspecar-'+c.kind+'-'+stage)}
    check(!digital.has(id),'Assine diretamente na plataforma.',409)
@@ -295,5 +304,5 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   }
   check(false,'Página não encontrada',404)
  }
- return {resend,staffDelivery:id=>delivery(by(id,'vendedor')),digitalTarget:digital.target,targets:digital.targets,extras:digital.extras,handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
+ return {summary,files,resend,staffDelivery:id=>delivery(by(id,'vendedor')),digitalTarget:digital.target,targets:digital.targets,extras:digital.extras,handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
 }

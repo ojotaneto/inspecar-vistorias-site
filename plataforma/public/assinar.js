@@ -43,7 +43,7 @@ async function googleLogin(){const box=$('google-slot');let observer
  observer=new ResizeObserver(render)
  observer.observe(box)
  }catch(e){retry('Não foi possível iniciar o login: '+e.message)}}
-async function list(){if(initial)return intake();const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
+async function list(){if($('visit-panel'))return location.reload();if(initial)return intake();const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
 function url(c,stage){return '/api/contracts/document?id='+encodeURIComponent(c.id)+'&stage='+encodeURIComponent(stage)}
 function show(rows){message('');$('content').innerHTML=(rows.length?rows.map(c=>{if(c.digital)return card(c);const last=c.documents.some(d=>d.stage==='company')?'company':c.documents.some(d=>d.stage==='seller')?'seller':c.documents.some(d=>d.stage==='buyer')?'buyer':'original';const signing=c.next===c.role;return '<section class="sig-card"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinaturas conferidas':signing?'Aguardando sua assinatura':'Aguardando demais assinaturas ou conferência')+'</span></div><p>'+(c.role==='seller'?'Você tem acesso apenas à autorização do vendedor, não ao laudo nem aos pagamentos do comprador.':'O contrato fica disponível na sua conta. O laudo só será liberado após a quitação integral e a confirmação da finalização da vistoria pelo avaliador.')+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Baixar original</a>'+(last!=='original'?'<a class="sig-action secondary" href="'+url(c,last)+'">Baixar '+esc(names[last])+'</a>':'')+'</div>'+(signing?'<div class="sig-warn"><strong>Como assinar</strong><p>Baixe o PDF original, entre no portal Gov.br com conta prata ou ouro, posicione sua assinatura no espaço indicado e salve o PDF assinado sem imprimir ou converter. Envie o arquivo abaixo.</p><a class="sig-action" href="'+gov+'" target="_blank" rel="noopener noreferrer">Assinar no Gov.br</a></div><form data-id="'+esc(c.id)+'" data-stage="'+esc(c.role)+'"><label>PDF assinado<input name="file" type="file" accept=".pdf,application/pdf" required></label><button class="sig-action">Enviar assinatura para conferência</button></form>':'')+'</section>'}).join(''):'<div class="sig-card"><p>Nenhum documento disponível nesta conta.</p></div>')+'<div class="sig-actions"><a class="sig-action secondary" href="/assinar">Ver todos os meus contratos</a></div>';wire(rows);document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;try{await api(url({id:f.dataset.id},f.dataset.stage),f.file.files[0]);const all=await api('/api/contracts/mine');show(all.filter(c=>c.id===f.dataset.id));message('PDF recebido. A INSPECAR conferirá a assinatura no ITI.')}catch(err){message(err.message);btn.disabled=false}})}
 $('sign-out').onclick=async()=>{await api('/api/out',{});location.href=initial?'/assinar#novo='+initial:invite?'/assinar#'+(direct?'vendedor=':'')+invite:'/assinar'}
@@ -103,6 +103,7 @@ function breakdown(kind,q){
 }
 async function intake(){
  const o=await digital('open',{token:initial})
+ if(o.visit)return location.replace('/vistoria?id='+encodeURIComponent(o.visit))
  if(o.id){location.replace('/assinar?id='+o.id);return}
  if(o.unbound){
   $('content').innerHTML='<section class="sig-card"><h2>'+esc(titles[o.kind])+'</h2><p>Vamos usar <strong>'+esc(o.email)+'</strong> para esta contratação. Só essa conta poderá continuar pelo link.</p><div class="sig-actions">'+action('use-account','Continuar com esta conta')+'<button class="sig-action secondary" id="change-account">Trocar conta</button></div></section>'
@@ -157,7 +158,7 @@ async function intake(){
  submitForm(f,async data=>{
   if(main)data.budget=Math.round(Number(data.budget)*100)
   const result=await digital('generate',{...data,token:initial})
-  location.replace('/assinar?id='+encodeURIComponent(result.id))
+  location.replace(result.visit?'/vistoria?id='+encodeURIComponent(result.visit):'/assinar?id='+encodeURIComponent(result.id))
  })
 }
 function sellerPanel(rows){
@@ -200,7 +201,7 @@ function wire(rows){
  document.querySelectorAll('[data-contract]').forEach(box=>{
   const c=rows.find(x=>x.id===box.dataset.contract)
   trackSellers(box,c)
-  const reload=()=>location.replace('/assinar?id='+c.id)
+  const reload=()=>location.replace(c.role!=='seller'&&c.kind!=='busca'?'/vistoria?id='+c.target:'/assinar?id='+c.id)
   const f=box.querySelector('[data-sign]')
   if(f)submitForm(f,async b=>{await digital('sign',{...b,accept:b.accept==='on',hash:c.hash,id:c.id});reload()})
   box.querySelectorAll('[data-pay]').forEach(btn=>bind(btn,async()=>{
@@ -210,4 +211,4 @@ function wire(rows){
   bindOrders(box,async o=>{if(o.paid||o.status==='expirada'||o.pix)reload()})
  })
 }
-load().catch(e=>message(e.message))
+if(!$('visit-panel'))load().catch(e=>message(e.message))

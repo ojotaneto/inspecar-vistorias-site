@@ -24,6 +24,7 @@ function scope(fuel){
 export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,queueSeller,closeDispatch}){
  db.exec(`
  CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,hash TEXT UNIQUE,email TEXT,expires INTEGER,offer TEXT,done INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS pending_visit_links(id TEXT PRIMARY KEY REFERENCES intake(id),token TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS digital_docs(id TEXT PRIMARY KEY REFERENCES contracts_v3(id),body TEXT,meta TEXT);
  CREATE TABLE IF NOT EXISTS digital_evidence(contract TEXT REFERENCES digital_docs(id),stage TEXT,info TEXT,PRIMARY KEY(contract,stage));`)
  const get=id=>one('SELECT * FROM digital_docs WHERE id=?',id)
@@ -101,7 +102,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   if(day)check(/^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().startsWith(day),'Data inválida')
   const price=parent?0:amount(p[kind],'serviço')
   check(parent||price>(kind==='busca'?0:8000),'Confira o preço no painel')
-  const offer={kind,price,mechanical:p.completa,caseId:parent?.target||'',day,fee:VISIT_FEE,travel:kind==='busca'?0:VISIT_FEE}
+  const offer={created:now(),kind,price,mechanical:p.completa,caseId:parent?.target||'',day,fee:VISIT_FEE,travel:kind==='busca'?0:VISIT_FEE}
   // A retry after a lost response must recover the same pending invitation.
   const raw=b.inviteToken??token()
   check(typeof raw==='string'&&/^[A-Za-z0-9_-]{43}$/.test(raw),'Identificador de convite inválido')
@@ -112,7 +113,11 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    return {id:existing.id,url:'/assinar#novo='+raw,...saved}
   }
   const id=uid()
-  run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
+  atomic(()=>{
+   run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
+   run('DELETE FROM pending_visit_links WHERE id IN (SELECT id FROM intake WHERE expires<=?)',now())
+   if(kind!=='busca')run('INSERT INTO pending_visit_links VALUES(?,?)',id,raw)
+  })
   return {id,url:'/assinar#novo='+raw,...offer}
  }
  const credit=(u,p)=>one("SELECT id,value FROM orders WHERE user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL AND NOT EXISTS(SELECT 1 FROM agreements WHERE credit=orders.id) ORDER BY paid DESC LIMIT 1",u,p)
@@ -133,6 +138,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   }
   return atomic(()=>{
    check(run('UPDATE intake SET done=1 WHERE id=? AND done=0',t).changes,'Link já utilizado',409)
+   run('DELETE FROM pending_visit_links WHERE id=?',t)
    const customer={name,cpf:idn,contact:phone}
    if(k==='busca'){
     const wish=clean(b.wish,800),budget=amount(b.budget,'orçamento')
@@ -161,9 +167,9 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    const id=parent?.id||issue(k,{...vars,'marca, modelo, versão e ano':vehicle,placa:p,km,'nome e contato':'WhatsApp '+contact,'endereço e data':place+' · '+day},customer,info)
    if(!child)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',t,quote.creditId,o.price,8000,o.travel,id,now())
    const declaration='conforme declaração eletrônica do vendedor'
-   issue('vendedor',{'marca, modelo, versão, ano':vehicle,placa:p,km,'nome ou razão social':declaration,'identificação':declaration,'nome e CPF':declaration,nome:name,'local, data e hora':place+' · '+day,'cautelar, mecânica completa ou CarHunter':child?'CarHunter':labels[k],'data e local':local,'nome e identificação':declaration},{fuel,contact,vehicle},info)
+   issue('vendedor',{'marca, modelo, versão, ano':vehicle,placa:p,km,'nome ou razão social':declaration,'identificação':declaration,'nome e CPF':declaration,nome:name,'local, data e hora':place+' · '+day,'cautelar, mecânica completa ou CarHunter':child?'CarHunter':labels[k],'data e local':local,'nome e identificação':declaration},{fuel,contact,vehicle,place},info)
    if(child)queueSeller(t,me.id)
-   return {id}
+   return {id,visit:t}
   })
  }
  function sign(c,b,me,owner,q){
@@ -203,7 +209,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   if(['create','links','cancel'].includes(action)){
    check(owner,'Página não encontrada',404)
    if(action==='create')return send(create(b))
-   if(action==='cancel')run('UPDATE intake SET expires=0 WHERE id=? AND done=0',txt(b.id))
+   if(action==='cancel')atomic(()=>{run('UPDATE intake SET expires=0 WHERE id=? AND done=0',txt(b.id));run('DELETE FROM pending_visit_links WHERE id=?',txt(b.id))})
    return send(all('SELECT id,email,offer,expires FROM intake WHERE expires>? AND done=0',now()).map(x=>({...x,...JSON.parse(x.offer)})))
   }
   if(['open','bind','generate','estimate'].includes(action)){
@@ -222,7 +228,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
    }
    check(l.email===me.email&&(!o.account||o.account===me.id),unavailable,403)
    if(action==='bind')return send({ok:true})
-   if(l.done){check(action==='open','Link já usado',409);return send({id:by(o.caseId||l.id,o.caseId?'busca':o.kind).id})}
+   if(l.done){check(action==='open','Link já usado',409);return send({id:by(o.caseId||l.id,o.caseId?'busca':o.kind).id,visit:o.kind==='busca'?null:l.id})}
    if(action==='open')return send({...o,fuels,lookup:prices().placa})
    if(action==='estimate')return send({credit:o.kind==='completa'?credit(me.id,plate(b.plate))?.value||0:0})
    return send(generate(l,o,b,me))

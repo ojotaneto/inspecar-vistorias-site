@@ -32,6 +32,7 @@ function render(){
  }
  if(tab==='audit'){view.innerHTML=panel('Últimas 150 ações',data.audit.map(x=>'<div class="report-row"><div><strong>'+esc(x.event)+'</strong><small>'+esc(x.actor)+' · '+esc(new Date(x.at).toLocaleString('pt-BR'))+'</small><small>'+esc(x.visit||'Configuração')+' · '+esc(x.detail)+'</small></div></div>').join('')||'<p>Sem registros.</p>');return}
  const v=data.visits.find(x=>x.id===selected)
+ if(v?.digital)return location.assign('/vistoria?id='+encodeURIComponent(v.id))
  if(!v){view.innerHTML='<p>'+(data.owner?'Crie agendamentos em <a href="/admin">Vistorias</a>, depois atribua a equipe, gere o contrato e acompanhe os laudos aqui.':'Aqui aparecem somente as vistorias atribuídas a você.')+'</p><input class="report-search" id="find" placeholder="Buscar por placa, data ou situação" aria-label="Buscar vistoria"><div id="visitList" class="report-list"></div>';$('find').oninput=rows;rows();return}
  let html='<div class="report-actions">'+btn('Voltar aos laudos','visit','')+(data.owner?'<a class="minor" href="/admin">Painel de vistorias e pagamentos</a>':'')+'</div>'+panel(esc(v.plate)+' · '+esc(labels[v.service]||v.service),'<p>'+esc(v.day)+' '+esc(v.client||'')+' · <b>'+status(v)+'</b></p>')
  if(v.delivery)html+=panel('Autorização do vendedor','<div id="seller-dispatch"></div>')
