@@ -56,6 +56,9 @@ try{
  const {id}=await dig(buyer,'generate',{...form,...link,price:1})
  await dig(buyer,'generate',{...form,...link},409)
  const c=await get(buyer,id),v=c.target
+ assert.deepEqual(c.breakdown,{price:88900,credit:3990,travel:10000,fee:10000})
+ assert.match(c.body,/integralmente descontado/)
+ assert.equal((await get(a,id)).breakdown,undefined)
  assert(c.body.includes('769,10'));assert(c.body.replaceAll(' ',' ').includes('Custos operacionais + deslocamento de R$ 100,00'));assert(!c.body.includes('endoscopia opcional'))
  await signDoc(outsider,c,{},404);await signDoc(buyer,c,{hash:'bad'},409)
  await signDoc(buyer,c);await signDoc(buyer,c,{},409)

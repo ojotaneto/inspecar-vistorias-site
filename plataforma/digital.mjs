@@ -66,7 +66,9 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   if(!who)return {}
   const m=JSON.parse(d.meta)
   const plugs=who==='seller'&&/flex|gasolina/i.test(m.fuel)&&one("SELECT id FROM visits WHERE id=? AND service='completa'",c.target)
-  return {digital:true,plugs:!!plugs,body:d.body,hash:doc(c.id,'original').sha,consent,customer:who==='buyer'?m.name:undefined,
+  const {price,credit,travel,fee}=JSON.parse(c.quote)
+  const breakdown=who==='buyer'&&fee?{price,credit,travel,fee}:undefined
+  return {digital:true,breakdown,plugs:!!plugs,body:d.body,hash:doc(c.id,'original').sha,consent,customer:who==='buyer'?m.name:undefined,
    dues:who==='buyer'?dues(c):[],...(owner?{contact:m.contact,km:JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='seller'",c.id)?.info||'{}').km}:{})}
  }
  function activeCase(id){
