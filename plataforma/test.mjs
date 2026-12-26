@@ -124,7 +124,7 @@ try{
  const paid=await confirm(pay.id);assert(paid.result);assert.equal((await confirm(pay.id)).paid,paid.paid)
  const v={user,service:'completa',day:'2027-01-01',plate,status:'Agendada'}
  const {id}=await a('/admin/visit',v)
- const bill=kind=>a('/admin/bill',{confirmed:true,method:'pix',user,ref:id,kind,accepted:true,proof:'Contrato teste',credit:pay.id,travel:1200})
+ const bill=kind=>reviewedBill({confirmed:true,method:'pix',user,ref:id,kind,accepted:true,proof:'Contrato teste',credit:pay.id,travel:1200})
  const deposit=await bill('sinal');assert.equal(deposit.value,18000)
  await confirm(deposit.id)
  await a('/admin/bill',{confirmed:true,method:'pix',user,ref:id,kind:'saldo'},400)
@@ -188,7 +188,7 @@ try{
  await x('/file/'+file.id,null,403);await c('/file/'+file.id);assert.equal((await c('/api/me')).visits[0].video,'https://www.youtube.com/watch?v=abcdefghijk');await a('/api/laudos/delete',{id,reason:'Teste de exclusão'});await c('/file/'+file.id,null,403);assert.equal((await c('/api/me')).visits[0].video,'');await a('/admin/release',{id},400)
  const {id:caseId}=await a('/admin/case',{user,wish:'Onix',step:'Em busca',budget:6500000})
  await a('/admin/car',{caseId,name:'Onix',price:6000000,link:'https://www.olx.com.br/',status:'Selecionado'})
- const ch=await a('/admin/bill',{confirmed:true,method:'pix',user,ref:caseId,kind:'busca'});assert.equal(ch.value,148990)
+ const ch=await reviewedBill({confirmed:true,method:'pix',user,ref:caseId,kind:'busca'});assert.equal(ch.value,148990)
  await a('/admin/visit',{...v,caseId})
  await a('/admin/item',{id:'completa',price:99000});assert.match(await c('/'),/R\$ 990/)
  const lesson=await a('/admin/upload?title=Video&type=lesson&ext=mp4&parent=curso',Buffer.from('0000ftypisom0000'))
@@ -202,3 +202,10 @@ try{
  assert.equal((await a('/admin/data')).orders.filter(x=>x.paid).reduce((n,o)=>n+o.value,0),253379)
  console.log('OK • conta, acesso, consulta, sinal, saldo, laudo, CarHunter, preços, cursos, PDF e receita')
 }finally{child.kill();await new Promise(r=>child.once('exit',r));rmSync(dir,{recursive:true,force:true})}
+
+async function reviewedBill(data){
+ const path='/admin/bill'
+ await a(path,data,409)
+ const {token}=await a(path,{...data,confirmed:false,preview:true})
+ return a(path,{...data,token})
+}

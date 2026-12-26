@@ -140,13 +140,11 @@ function fileList(id){return D.files.filter(x=>x.parent===id).map(x=>'<a class="
 function upload(id,type){return form('/admin/upload',inp('title',type==='lesson'?'Nome da aula':'Título do PDF')+'<label>Arquivo de até 1 GB<input required name="file" type="file" accept="'+(type==='lesson'?'.pdf,.webm,.mp4':'.pdf')+'"></label><input type="hidden" name="parent" value="'+id+'"><input type="hidden" name="type" value="'+type+'">','Enviar arquivo')}
 document.addEventListener('submit',async e=>{
  const f=e.target,path=f.dataset.path;if(!path)return;e.preventDefault()
- if(path==='/admin/bill'&&!confirm('Confirma que recebeu o valor contratado por fora do site? O valor entrará no faturamento agora.'))return
  if(path==='/admin/release'&&!confirm('Liberar o laudo para o cliente?'))return
  const data=Object.fromEntries(new FormData(f))
- if(path==='/admin/bill')data.confirmed=true
  if(f.dataset.id)data.id=f.dataset.id
  if(path==='/admin/listing'&&data.status==='Disponível'&&!confirm('Publicar este veículo na vitrine?'))return
- const b=f.querySelector('button');b.disabled=true;b.textContent=data.file?'Enviando…':'Processando…'
+ const b=f.querySelector('button'),caption=b.textContent;b.disabled=true;b.textContent=data.file?'Enviando…':'Processando…'
  const pending=document.createElement('progress')
  pending.className='full'
  pending.setAttribute('aria-label',b.textContent)
@@ -158,7 +156,10 @@ document.addEventListener('submit',async e=>{
  let result
  if(path==='/admin/listing/photo')result=await req(path+'?id='+data.id,null,data.file)
  else if(path==='/admin/upload'){let {file,type,parent,title}=data;result=await req(path+'?'+new URLSearchParams({type,parent,title,ext:file.name.split('.').pop().toLowerCase()}),null,file)}
- else result=await req(path,data)
+ else if(path==='/admin/bill'){
+  result=await reviewReceipt(req,path,data)
+  if(!result){b.disabled=false;b.textContent=caption;return}
+ }else result=await req(path,data)
  if(path==='/admin/bill')try{localStorage.setItem('inspecar-receipt',String(Date.now()))}catch{}
  await go(tab,['/admin/case','/admin/visit','/admin/listing'].includes(path)?result.id:selected)
  tell(path==='/admin/bill'?'Recebimento contabilizado no faturamento.':'Salvo.')

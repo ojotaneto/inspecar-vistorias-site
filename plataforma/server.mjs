@@ -66,17 +66,34 @@ const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'
 const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
 const outside=kind=>['sinal','saldo','deslocamento','busca'].includes(kind)
 // This operation never starts a charge. The orders row is the only source of revenue.
-function recordReceipt(actor,b,user,ref,kind,label,value,plate=''){
+function recordReceipt(ctx,b,user,ref,kind,label,value,plate='',agreement=null){
+ const {actor,session,path}=ctx
  check(actor.role==='admin'&&actor.email===ownerEmail,'Acesso restrito',403)
- check(b.confirmed===true&&['pix','maquineta'].includes(b.method),'Confira o recebimento e escolha Pix ou maquineta.')
+ check((b.preview===true||b.confirmed===true)&&['pix','maquineta'].includes(b.method),'Confira o recebimento e escolha Pix ou maquineta.')
  check(outside(kind)&&money(value)>0,'Valor de serviço inválido.')
  const at=Date.now(),method=b.method==='pix'?'Pix':'Maquineta'
+ // The review is held on the server session. The browser never selects the amount to post.
+ const stage={sinal:'Confirmação do agendamento e taxa',saldo:'Saldo da vistoria',busca:'CarHunter',deslocamento:'Taxa da vistoria CarHunter'}[kind]
+ const contract=path==='/admin/receipt'?one('SELECT meta FROM digital_docs WHERE id=?',b.id):null
+ const name=(contract&&JSON.parse(contract.meta).name)||one('SELECT name FROM users WHERE id=?',user)?.name
+ const details={stage,method,value,plate,ref,name}
+ const fingerprint=digest(JSON.stringify([path,actor.id,user,b.id,kind,label,details,agreement]))
+ if(b.preview===true){
+  const token=salt()
+  session.receiptReview={hash:digest(token),fingerprint,until:Math.min(session.until,at+120000)}
+  return {...details,token}
+ }
+ const review=session.receiptReview
+ check(review&&typeof b.token==='string'&&digest(b.token)===review.hash,'Abra a confirmação novamente para registrar o recebimento.',409)
+ delete session.receiptReview
+ check(review.until>at&&review.fingerprint===fingerprint,'Confirmação expirada ou dados alterados. Confira o recebimento novamente.',409)
  db.exec('BEGIN IMMEDIATE')
  try{
   const previous=all("SELECT * FROM orders WHERE ref=? AND kind=? AND (paid IS NOT NULL OR status!='expirada')",ref,kind)
   check(!previous.some(o=>o.paid)&&!one('SELECT 1 FROM receipts WHERE ref=? AND kind=?',ref,kind),'Este pagamento já foi contabilizado. Atualize a página.',409)
   const old=previous[0]
   check(previous.length<=1&&(!old||(old.user===user&&old.value===value)),'Confira a cobrança anterior antes de prosseguir.',409)
+  if(agreement)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',...agreement,at)
   const id=old?.id||uid()
   if(old)run("UPDATE orders SET paid=?,status='pago',pix=NULL WHERE id=? AND paid IS NULL",at,id)
   else run("INSERT INTO orders VALUES(?,?,?,?,?,?,'pago',?,?,NULL,NULL,?)",id,user,kind,label,value,plate,at,at,ref)
@@ -85,7 +102,8 @@ function recordReceipt(actor,b,user,ref,kind,label,value,plate=''){
   return {id,value,paid:at,method}
  }catch(e){db.exec('ROLLBACK');throw e}
 }
-function confirmService(actor,b){
+function confirmService(ctx,b){
+ const {actor}=ctx
  const ref=txt(b.ref,80)
  const v=one('SELECT * FROM visits WHERE id=?',ref)
  const c=v?contracts.contractForVisit(v):contracts.by(ref,'busca')
@@ -93,7 +111,7 @@ function confirmService(actor,b){
  if(v)check(v.user===c.buyer&&v.status!=='Liberada','Vistoria indisponível.',409)
  const bill=contracts.summary(c,actor,true).dues.find(d=>d.ref===ref&&d.kind===b.kind)
  check(bill&&bill.value===b.value,'Valor ou etapa indisponível. Atualize a página.',409)
- return recordReceipt(actor,b,c.buyer,ref,bill.kind,bill.label,bill.value,v?.plate)
+ return recordReceipt(ctx,b,c.buyer,ref,bill.kind,bill.label,bill.value,v?.plate)
 }
 async function woovi(path='',payload){
  const r=await fetch('https://api.woovi.com/api/v1/charge'+path,{method:payload?'POST':'GET',headers:{Authorization:env.WOOVI_APP_ID,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined,signal:AbortSignal.timeout(15000),redirect:'error'})
@@ -236,7 +254,7 @@ function serveFile(q,r,user,id){
  r.writeHead(partial?206:200,{'Content-Type':f.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline; filename="inspecar.'+f.mime.split('/')[1]+'"'})
  createReadStream(path,{start,end}).on('error',()=>r.destroy()).pipe(r)
 }
-const assets={'/vistoria':'vistoria.html','/vistoria.js':'vistoria.js','/vistoria.css':'vistoria.css','/vistoriados.css':'vistoriados.css','/vistoriados.js':'vistoriados.js','/vistoriados/vistoria-01.webp':'vistoriados/vistoria-01.webp','/vistoriados/vistoria-02.webp':'vistoriados/vistoria-02.webp','/vistoriados/vistoria-03.webp':'vistoriados/vistoria-03.webp','/vistoriados/vistoria-04.webp':'vistoriados/vistoria-04.webp','/vistoriados/vistoria-05.webp':'vistoriados/vistoria-05.webp','/vistoriados/vistoria-06.webp':'vistoriados/vistoria-06.webp','/vistoriados/vistoria-07.webp':'vistoriados/vistoria-07.webp','/vistoriados/vistoria-08.webp':'vistoriados/vistoria-08.webp','/vistoriados/vistoria-09.webp':'vistoriados/vistoria-09.webp','/vistoriados/vistoria-10.webp':'vistoriados/vistoria-10.webp','/vistoriados/vistoria-11.webp':'vistoriados/vistoria-11.webp','/vistoriados/vistoria-12.webp':'vistoriados/vistoria-12.webp','/vistoriados/vistoria-13.webp':'vistoriados/vistoria-13.webp','/vistoriados/vistoria-14.webp':'vistoriados/vistoria-14.webp','/vistoriados/vistoria-15.webp':'vistoriados/vistoria-15.webp','/vistoriados/vistoria-16.webp':'vistoriados/vistoria-16.webp','/vistoriados/vistoria-17.webp':'vistoriados/vistoria-17.webp','/vistoriados/vistoria-18.webp':'vistoriados/vistoria-18.webp','/vistoriados/vistoria-19.webp':'vistoriados/vistoria-19.webp','/vistoriados/vistoria-20.webp':'vistoriados/vistoria-20.webp','/vistoriados/vistoria-21.webp':'vistoriados/vistoria-21.webp','/vistoriados/vistoria-22.webp':'vistoriados/vistoria-22.webp','/vistoriados/vistoria-23.webp':'vistoriados/vistoria-23.webp','/vistoriados/vistoria-24.webp':'vistoriados/vistoria-24.webp','/vistoriados/vistoria-25.webp':'vistoriados/vistoria-25.webp','/vistoriados/vistoria-26.webp':'vistoriados/vistoria-26.webp','/vistoriados/vistoria-27.webp':'vistoriados/vistoria-27.webp','/vistoriados/vistoria-28.webp':'vistoriados/vistoria-28.webp','/vistoriados/vistoria-29.webp':'vistoriados/vistoria-29.webp','/vistoriados/vistoria-30.webp':'vistoriados/vistoria-30.webp','/vistoriados/vistoria-31.webp':'vistoriados/vistoria-31.webp','/vistoriados/vistoria-32.webp':'vistoriados/vistoria-32.webp','/vistoriados/vistoria-33.webp':'vistoriados/vistoria-33.webp','/vistoriados/vistoria-34.webp':'vistoriados/vistoria-34.webp','/vistoriados/vistoria-35.webp':'vistoriados/vistoria-35.webp','/vistoriados/vistoria-36.webp':'vistoriados/vistoria-36.webp','/vistoriados/vistoria-37.webp':'vistoriados/vistoria-37.webp','/vistoriados/vistoria-38.webp':'vistoriados/vistoria-38.webp','/vistoriados/vistoria-39.webp':'vistoriados/vistoria-39.webp','/vistoriados/vistoria-40.webp':'vistoriados/vistoria-40.webp','/vistoriados/vistoria-41.webp':'vistoriados/vistoria-41.webp','/vistoriados/vistoria-42.webp':'vistoriados/vistoria-42.webp','/vistoriados/vistoria-43.webp':'vistoriados/vistoria-43.webp','/vistoriados/vistoria-44.webp':'vistoriados/vistoria-44.webp','/vistoriados/vistoria-45.webp':'vistoriados/vistoria-45.webp','/vistoriados/vistoria-46.webp':'vistoriados/vistoria-46.webp','/vistoriados/vistoria-47.webp':'vistoriados/vistoria-47.webp','/vistoriados/vistoria-48.webp':'vistoriados/vistoria-48.webp','/vistoriados/vistoria-49.webp':'vistoriados/vistoria-49.webp','/vistoriados/vistoria-50.webp':'vistoriados/vistoria-50.webp','/vistoriados/vistoria-51.webp':'vistoriados/vistoria-51.webp','/vistoriados/vistoria-52.webp':'vistoriados/vistoria-52.webp','/vistoriados/vistoria-53.webp':'vistoriados/vistoria-53.webp','/vistoriados/vistoria-54.webp':'vistoriados/vistoria-54.webp','/vistoriados/vistoria-55.webp':'vistoriados/vistoria-55.webp','/vistoriados/vistoria-56.webp':'vistoriados/vistoria-56.webp','/vistoriados/vistoria-57.webp':'vistoriados/vistoria-57.webp','/vistoriados/vistoria-58.webp':'vistoriados/vistoria-58.webp','/vistoriados/vistoria-59.webp':'vistoriados/vistoria-59.webp','/vistoriados/vistoria-60.webp':'vistoriados/vistoria-60.webp','/vistoriados/vistoria-61.webp':'vistoriados/vistoria-61.webp','/vistoriados/vistoria-62.webp':'vistoriados/vistoria-62.webp','/vistoriados/vistoria-63.webp':'vistoriados/vistoria-63.webp','/vistoriados/vistoria-64.webp':'vistoriados/vistoria-64.webp','/vistoriados/vistoria-65.webp':'vistoriados/vistoria-65.webp','/vistoriados/vistoria-66.webp':'vistoriados/vistoria-66.webp','/vistoriados/vistoria-67.webp':'vistoriados/vistoria-67.webp','/vistoriados/vistoria-68.webp':'vistoriados/vistoria-68.webp','/vistoriados/vistoria-69.webp':'vistoriados/vistoria-69.webp','/vistoriados/vistoria-70.webp':'vistoriados/vistoria-70.webp','/vistoriados/vistoria-71.webp':'vistoriados/vistoria-71.webp','/vistoriados/vistoria-72.webp':'vistoriados/vistoria-72.webp','/assinar':'assinar.html','/assinar.js':'assinar.js','/assinar.css':'assinar.css','/contratos-admin':'contratos-admin.html','/contratos-admin.js':'contratos-admin.js','/laudos':'laudos.html','/envio-vendedor.js':'envio-vendedor.js','/laudos.js':'laudos.js','/laudos.css':'laudos.css','/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
+const assets={'/recebimento.js':'recebimento.js','/recebimento.css':'recebimento.css','/vistoria':'vistoria.html','/vistoria.js':'vistoria.js','/vistoria.css':'vistoria.css','/vistoriados.css':'vistoriados.css','/vistoriados.js':'vistoriados.js','/vistoriados/vistoria-01.webp':'vistoriados/vistoria-01.webp','/vistoriados/vistoria-02.webp':'vistoriados/vistoria-02.webp','/vistoriados/vistoria-03.webp':'vistoriados/vistoria-03.webp','/vistoriados/vistoria-04.webp':'vistoriados/vistoria-04.webp','/vistoriados/vistoria-05.webp':'vistoriados/vistoria-05.webp','/vistoriados/vistoria-06.webp':'vistoriados/vistoria-06.webp','/vistoriados/vistoria-07.webp':'vistoriados/vistoria-07.webp','/vistoriados/vistoria-08.webp':'vistoriados/vistoria-08.webp','/vistoriados/vistoria-09.webp':'vistoriados/vistoria-09.webp','/vistoriados/vistoria-10.webp':'vistoriados/vistoria-10.webp','/vistoriados/vistoria-11.webp':'vistoriados/vistoria-11.webp','/vistoriados/vistoria-12.webp':'vistoriados/vistoria-12.webp','/vistoriados/vistoria-13.webp':'vistoriados/vistoria-13.webp','/vistoriados/vistoria-14.webp':'vistoriados/vistoria-14.webp','/vistoriados/vistoria-15.webp':'vistoriados/vistoria-15.webp','/vistoriados/vistoria-16.webp':'vistoriados/vistoria-16.webp','/vistoriados/vistoria-17.webp':'vistoriados/vistoria-17.webp','/vistoriados/vistoria-18.webp':'vistoriados/vistoria-18.webp','/vistoriados/vistoria-19.webp':'vistoriados/vistoria-19.webp','/vistoriados/vistoria-20.webp':'vistoriados/vistoria-20.webp','/vistoriados/vistoria-21.webp':'vistoriados/vistoria-21.webp','/vistoriados/vistoria-22.webp':'vistoriados/vistoria-22.webp','/vistoriados/vistoria-23.webp':'vistoriados/vistoria-23.webp','/vistoriados/vistoria-24.webp':'vistoriados/vistoria-24.webp','/vistoriados/vistoria-25.webp':'vistoriados/vistoria-25.webp','/vistoriados/vistoria-26.webp':'vistoriados/vistoria-26.webp','/vistoriados/vistoria-27.webp':'vistoriados/vistoria-27.webp','/vistoriados/vistoria-28.webp':'vistoriados/vistoria-28.webp','/vistoriados/vistoria-29.webp':'vistoriados/vistoria-29.webp','/vistoriados/vistoria-30.webp':'vistoriados/vistoria-30.webp','/vistoriados/vistoria-31.webp':'vistoriados/vistoria-31.webp','/vistoriados/vistoria-32.webp':'vistoriados/vistoria-32.webp','/vistoriados/vistoria-33.webp':'vistoriados/vistoria-33.webp','/vistoriados/vistoria-34.webp':'vistoriados/vistoria-34.webp','/vistoriados/vistoria-35.webp':'vistoriados/vistoria-35.webp','/vistoriados/vistoria-36.webp':'vistoriados/vistoria-36.webp','/vistoriados/vistoria-37.webp':'vistoriados/vistoria-37.webp','/vistoriados/vistoria-38.webp':'vistoriados/vistoria-38.webp','/vistoriados/vistoria-39.webp':'vistoriados/vistoria-39.webp','/vistoriados/vistoria-40.webp':'vistoriados/vistoria-40.webp','/vistoriados/vistoria-41.webp':'vistoriados/vistoria-41.webp','/vistoriados/vistoria-42.webp':'vistoriados/vistoria-42.webp','/vistoriados/vistoria-43.webp':'vistoriados/vistoria-43.webp','/vistoriados/vistoria-44.webp':'vistoriados/vistoria-44.webp','/vistoriados/vistoria-45.webp':'vistoriados/vistoria-45.webp','/vistoriados/vistoria-46.webp':'vistoriados/vistoria-46.webp','/vistoriados/vistoria-47.webp':'vistoriados/vistoria-47.webp','/vistoriados/vistoria-48.webp':'vistoriados/vistoria-48.webp','/vistoriados/vistoria-49.webp':'vistoriados/vistoria-49.webp','/vistoriados/vistoria-50.webp':'vistoriados/vistoria-50.webp','/vistoriados/vistoria-51.webp':'vistoriados/vistoria-51.webp','/vistoriados/vistoria-52.webp':'vistoriados/vistoria-52.webp','/vistoriados/vistoria-53.webp':'vistoriados/vistoria-53.webp','/vistoriados/vistoria-54.webp':'vistoriados/vistoria-54.webp','/vistoriados/vistoria-55.webp':'vistoriados/vistoria-55.webp','/vistoriados/vistoria-56.webp':'vistoriados/vistoria-56.webp','/vistoriados/vistoria-57.webp':'vistoriados/vistoria-57.webp','/vistoriados/vistoria-58.webp':'vistoriados/vistoria-58.webp','/vistoriados/vistoria-59.webp':'vistoriados/vistoria-59.webp','/vistoriados/vistoria-60.webp':'vistoriados/vistoria-60.webp','/vistoriados/vistoria-61.webp':'vistoriados/vistoria-61.webp','/vistoriados/vistoria-62.webp':'vistoriados/vistoria-62.webp','/vistoriados/vistoria-63.webp':'vistoriados/vistoria-63.webp','/vistoriados/vistoria-64.webp':'vistoriados/vistoria-64.webp','/vistoriados/vistoria-65.webp':'vistoriados/vistoria-65.webp','/vistoriados/vistoria-66.webp':'vistoriados/vistoria-66.webp','/vistoriados/vistoria-67.webp':'vistoriados/vistoria-67.webp','/vistoriados/vistoria-68.webp':'vistoriados/vistoria-68.webp','/vistoriados/vistoria-69.webp':'vistoriados/vistoria-69.webp','/vistoriados/vistoria-70.webp':'vistoriados/vistoria-70.webp','/vistoriados/vistoria-71.webp':'vistoriados/vistoria-71.webp','/vistoriados/vistoria-72.webp':'vistoriados/vistoria-72.webp','/assinar':'assinar.html','/assinar.js':'assinar.js','/assinar.css':'assinar.css','/contratos-admin':'contratos-admin.html','/contratos-admin.js':'contratos-admin.js','/laudos':'laudos.html','/envio-vendedor.js':'envio-vendedor.js','/laudos.js':'laudos.js','/laudos.css':'laudos.css','/politica-de-privacidade.html':'politica-de-privacidade.html','/index.html':'index.html','/':'index.html','/admin':'admin.html','/admin.js':'admin.js','/style.css':'style.css','/placa.js':'placa.js','/carros.webp':'carros.webp','/neto.jpg':'neto.jpg','/logo-dark.svg':'logo-dark.svg','/logo-light.svg':'logo-light.svg','/brand-symbol.svg':'brand-symbol.svg','/favicon.svg':'favicon.svg','/favicon.ico':'favicon.ico','/apple-touch-icon.png':'apple-touch-icon.png','/brand-tokens.json':'brand-tokens.json','/Manrope_400Regular.ttf':'Manrope_400Regular.ttf','/Manrope_700Bold.ttf':'Manrope_700Bold.ttf','/OFL.txt':'OFL.txt','/brand.css':'brand.css','/equipe-retratos.webp':'equipe-retratos.webp'}
 const mimes={js:'text/javascript',html:'text/html',css:'text/css',jpg:'image/jpeg',webp:'image/webp',svg:'image/svg+xml',ico:'image/x-icon',png:'image/png',ttf:'font/ttf',json:'application/json',txt:'text/plain'}
 const server=http.createServer(async(q,r)=>{
  try{
@@ -397,7 +415,17 @@ const server=http.createServer(async(q,r)=>{
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
- if(path==='/admin/receipt')return send(confirmService(me,b))
+ const receiving=path==='/admin/receipt'||path==='/admin/bill'||path==='/admin/receipt/cancel'
+ const ctx=receiving?{actor:me,session,path}:null
+ if(receiving){
+  check(owner&&sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente no painel.',403)
+  check(b&&typeof b==='object'&&!Array.isArray(b),'Dados de pagamento inválidos.')
+  if(path==='/admin/receipt/cancel'){
+   if(typeof b.token==='string'&&session.receiptReview?.hash===digest(b.token))delete session.receiptReview
+   return send({ok:true})
+  }
+  if(path==='/admin/receipt')return send(confirmService(ctx,b))
+ }
  if(catalog&&['/api/buy','/api/check'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
  if(path==='/admin/included-query')return send(await includedQuery(txt(b.id)))
  if(path==='/admin/store'){
@@ -498,7 +526,7 @@ const server=http.createServer(async(q,r)=>{
  }
  if(path==='/admin/bill'){
  check(!contracts.digitalTarget(b.ref),'Confirme o recebimento no painel do serviço.',409)
- check(b.confirmed===true&&['pix','maquineta'].includes(b.method),'Confirme o recebimento externo e a forma de pagamento.')
+ check((b.preview===true||b.confirmed===true)&&['pix','maquineta'].includes(b.method),'Confirme o recebimento externo e a forma de pagamento.')
  const client=customer(b.user),ref=txt(b.ref)
  const target=one('SELECT * FROM visits WHERE id=? AND user=?',ref,client)||one('SELECT * FROM cases WHERE id=? AND user=?',ref,client)
  check(target&&!target.caseId,'Vistorias do CarHunter já estão incluídas')
@@ -509,7 +537,7 @@ const server=http.createServer(async(q,r)=>{
  const agreementV3=service==='busca'?contracts.by(ref,'busca'):contracts.by(ref,service)
  const quote=agreementV3?JSON.parse(agreementV3.quote):null
  if(secure&&(b.kind==='sinal'||b.kind==='busca'))check(agreementV3?.verified||!!laudos.job(ref)?.verified,'Emita e confira o contrato padronizado antes da cobrança.')
- let value=quote?.price??p.busca
+ let value=quote?.price??p.busca,agreement=null
  if(service!=='busca'){
  check(b.kind!=='busca')
  const deposit=prior.find(x=>x.kind==='sinal')
@@ -518,7 +546,7 @@ const server=http.createServer(async(q,r)=>{
  check(b.accepted===true,'Confirme o aceite já coletado')
  if(agreementV3)check(agreementV3.verified,'O contrato do comprador precisa estar assinado e conferido')
  const priorAgreement=one('SELECT * FROM agreements WHERE visit=?',ref)
- if(priorAgreement)return send(recordReceipt(me,b,client,ref,'sinal',item(service).title+' • reserva',priorAgreement.deposit+priorAgreement.travel,target.plate))
+ if(priorAgreement)return send(recordReceipt(ctx,b,client,ref,'sinal',item(service).title+' • reserva',priorAgreement.deposit+priorAgreement.travel,target.plate))
  check(!b.credit||service==='completa'||quote?.creditId===b.credit,'A cautelar não permite abatimento')
  const credit=b.credit?one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída' AND paid IS NOT NULL",b.credit,client,target.plate):null
  check(quote?(!b.credit||credit):credit,'Selecione a consulta paga da mesma placa')
@@ -526,7 +554,7 @@ const server=http.createServer(async(q,r)=>{
  const travel=quote?.travel??VISIT_FEE,deposit=8000,price=quote?.price??p[service];money(travel+deposit)
  if(quote)check(quote.travel===travel&&quote.creditId===(credit?.id||null),'Valores devem coincidir com o contrato assinado')
  check(price>deposit+(credit?.value||0))
- run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',ref,credit?.id||null,price,deposit,travel,txt(b.proof,500),Date.now())
+ agreement=[ref,credit?.id||null,price,deposit,travel,txt(b.proof,500)]
  value=money(deposit+travel)
  }else{
  check(target.status==='Realizada'&&deposit?.paid,'Confirme a realização e o sinal')
@@ -534,7 +562,7 @@ const server=http.createServer(async(q,r)=>{
  check(a,'Reserva não encontrada');value=a.price-a.deposit-(a.credit?getOrder(a.credit)?.value||0:0)
  }
  }else {check(b.kind==='busca');if(agreementV3)check(agreementV3.verified,'Contrato CarHunter precisa estar assinado e conferido')}
- return send(recordReceipt(me,b,client,ref,b.kind,item(service).title+' • '+(b.kind==='sinal'?'Sinal e custos operacionais + deslocamento':b.kind),value,target.plate||''))
+ return send(recordReceipt(ctx,b,client,ref,b.kind,item(service).title+' • '+(b.kind==='sinal'?'Sinal e custos operacionais + deslocamento':b.kind),value,target.plate||'',agreement))
  }
  if(path==='/admin/release'){
  const v=one("SELECT * FROM visits WHERE id=? AND status='Realizada'",b.id)

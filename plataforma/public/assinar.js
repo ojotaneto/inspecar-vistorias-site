@@ -222,8 +222,7 @@ function receiptUI(d,owner){
  return '<form class="sig-warn receipt" data-receipt="'+esc(d.ref)+'">'+heading+notice+'<label>Como você recebeu?<select required name="method"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Maquineta</option></select></label><button type="submit" class="sig-action">Confirmar recebimento · '+money(d.value)+'</button></form>'
 }
 async function confirmReceipt(id,d,method){
- if(!confirm('Confirma que recebeu '+money(d.value)+' por '+(method==='pix'?'Pix':'maquineta')+'? O valor entrará no faturamento agora.'))return false
- await api('/admin/receipt',{id,kind:d.kind,ref:d.ref,value:d.value,method,confirmed:true})
+ if(!await reviewReceipt(api,'/admin/receipt',{id,kind:d.kind,ref:d.ref,value:d.value,method}))return false
  try{localStorage.setItem('inspecar-receipt',String(Date.now()))}catch{}
  return true
 }

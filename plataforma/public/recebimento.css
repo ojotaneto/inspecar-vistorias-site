@@ -1,0 +1,22 @@
+html:has(.receipt-review[open]){overflow:hidden}
+dialog.receipt-review{box-sizing:border-box;position:fixed;inset:0;margin:auto;padding:0;width:min(440px,calc(100vw - 28px));max-height:92vh;max-height:92dvh;overflow:auto;overscroll-behavior:contain;border-radius:18px;border:1px solid #404348;background:#202225;color:#f5f4f0;font:15px/1.45 var(--brand-font,sans-serif);box-shadow:0 22px 80px #0008}
+dialog.receipt-review::backdrop{background:#080a0dda;backdrop-filter:blur(5px)}
+.receipt-review header{display:flex;align-items:center;justify-content:space-between;padding:13px 22px;border-bottom:1px solid #373b40}
+.receipt-review header img{width:112px;height:auto}
+.receipt-review button{cursor:pointer;display:flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:10px;padding:11px 14px;min-height:46px;margin:0;background:#292c30;color:#f5f4f0;font:650 14px/1.35 var(--brand-font,sans-serif);border:1px solid #484d54;text-align:center}
+.receipt-review header button{background:#303338;border:0;border-radius:50%;font:22px/1 sans-serif;width:36px;min-height:36px;padding:0}
+.receipt-review .review-main{padding:22px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.receipt-review h2{font-size:23px;line-height:1.2;letter-spacing:-.65px;margin:0}
+.receipt-review p{font-size:14px;line-height:1.5;margin:-7px 0 0;color:#c6c9d0}
+.receipt-review .review-amount{padding:15px 17px;background:#17191c;border-radius:11px;color:#d8d9dd;font-size:14px}
+.receipt-review .review-amount strong{display:block;color:#ff9966;font-size:clamp(24px,6vw,30px);line-height:1.25;letter-spacing:-.6px;margin-top:4px}
+.receipt-review dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;margin:0;font-size:14px}
+.receipt-review dt{color:#b7bbc3}
+.receipt-review dd{font-weight:650;margin:0;text-align:right;overflow-wrap:anywhere}
+dialog.receipt-review label{display:flex;align-items:flex-start;gap:12px;cursor:pointer;font-size:14px;font-weight:500;border-top:1px solid #3d4045;padding:17px 0 2px;margin:0}
+dialog.receipt-review input[type=checkbox]{appearance:auto;box-sizing:border-box;flex:none;min-height:21px;min-width:21px;height:21px;width:21px;padding:0;margin:0;accent-color:#ef723b}
+.receipt-review .review-actions{display:grid;grid-template-columns:auto 1fr;gap:10px}
+.receipt-review button[data-post]{color:#17191c;background:#f6773c;border-color:#f6773c}
+.receipt-review button:disabled{background:#36393d;color:#aeb2b9;border-color:#36393d;opacity:1;cursor:not-allowed}
+.receipt-review :focus-visible{outline:2px solid #ffad80;outline-offset:3px}
+@media(max-width:420px){.receipt-review .review-main{padding:17px;gap:14px}.receipt-review header{padding:11px 17px}.receipt-review .review-actions{grid-template-columns:1fr}.receipt-review [data-post]{grid-row:1}.receipt-review h2{font-size:21px}}

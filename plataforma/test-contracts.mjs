@@ -44,12 +44,12 @@ try{
  assert.equal((await buyer(cpath('mine')))[0].verified,true)
  await a('/api/laudos/template',{kind:'cautelar',body:'Estrutura | Longarina',approved:true})
  await a('/admin/release',{id:v},400)
- const deposit=await a('/admin/bill',{confirmed:true,method:'pix',user,ref:v,kind:'sinal',accepted:true,proof:'teste',travel:1200,credit:''});assert.equal(deposit.value,18000)
+ const deposit=await reviewedBill({confirmed:true,method:'pix',user,ref:v,kind:'sinal',accepted:true,proof:'teste',travel:1200,credit:''});assert.equal(deposit.value,18000)
  await buyer('/api/check',{id:deposit.id,simulate:true});await a('/api/laudos/start',{id:v})
  await a('/api/laudos/finish',{id:v,revision:0,answers:{0:{status:'OK'}},vehicle:'Teste',km:'10000',conclusion:'Aprovado',notes:'Teste'})
  const report=(await a('/api/laudos/data')).visits.find(x=>x.id===v).pdfId
  await buyer('/file/'+report,null,403);await a('/admin/release',{id:v},400)
- const balance=await a('/admin/bill',{confirmed:true,method:'pix',user,ref:v,kind:'saldo'});assert.equal(balance.value,26990)
+ const balance=await reviewedBill({confirmed:true,method:'pix',user,ref:v,kind:'saldo'});assert.equal(balance.value,26990)
  await buyer('/api/check',{id:balance.id,simulate:true});await a('/admin/release',{id:v})
  await buyer('/file/'+report);await seller('/file/'+report,null,404);await outsider('/file/'+report,null,403)
  const {id:caseId}=await a('/admin/case',{user,wish:'Corolla',budget:8000000,step:'Em busca'})
@@ -67,3 +67,10 @@ try{
  const again=session();await google(again,'buyer@example.org','buyer');assert((await again(cpath('mine'))).some(c=>c.id===bid&&c.verified));await again('/file/'+report)
  console.log('OK: quatro modelos, convites, Google vendedor, isolamento, verificação manual, liberação por pagamento e finalização, criptografia e persistência após reinício.')
 }finally{child?.kill();rmSync(dir,{recursive:true,force:true})}
+
+async function reviewedBill(data){
+ const path='/admin/bill'
+ await a(path,data,409)
+ const {token}=await a(path,{...data,confirmed:false,preview:true})
+ return a(path,{...data,token})
+}

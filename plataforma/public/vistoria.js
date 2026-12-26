@@ -227,6 +227,7 @@
  root.addEventListener('submit',e=>{
   const f=e.target;e.preventDefault()
   const b=Object.fromEntries(new FormData(f)),key=f.id
+  if(f.dataset.receipt&&[...changed].some(other=>other!==f))return message('Salve as alterações da outra seção antes de confirmar o recebimento.')
   if([...changed].some(other=>other!==f)&&!confirm('Há alterações em outra seção. Deseja descartá-las e salvar esta seção?'))return
   run(async()=>{
    if(f.dataset.receipt){
