@@ -289,8 +289,9 @@ html:has(dialog[open]){overflow:hidden}
 #content img{width:100%;border-radius:var(--r)}
 #content .portal{gap:0}
 .portal small{font-size:.85rem}
-#googleButton{display:grid;justify-items:center;align-content:center;min-height:48px;margin:14px auto 12px;max-width:100%;color-scheme:light}
-#googleButton iframe{color-scheme:light;max-width:100%}
+/* Keep the official Google iframe at its native dimensions; shrinking it clips its contents. */
+#googleButton,.sig-login{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;min-width:0;max-width:416px;min-height:48px;margin:14px auto 12px;color-scheme:light;overflow:visible}
+#googleButton iframe,.sig-login iframe{display:block;max-width:none;color-scheme:light}
 .or{text-align:center;font-size:.875rem}
 #loginForm{gap:16px}
 #social,#error{position:fixed;z-index:20;bottom:calc(16px + var(--dock));right:16px;max-width:min(380px,91vw);background:var(--raise);box-shadow:var(--shadow);padding:16px;border-radius:var(--r);border-left:3px solid var(--orange)}

@@ -10,7 +10,19 @@ async function googleLogin(){const box=$('google-slot');if(!cfg.google){box.text
  const result=await api('/api/google/start',invite?{invite,role}:{})
  if(!window.google?.accounts){await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=ok;s.onerror=no;document.head.append(s)})}
  google.accounts.id.initialize({client_id:result.clientId,nonce:result.nonce,ux_mode:'popup',auto_select:false,callback:async({credential})=>{try{await api('/api/google',{credential});cfg=await api('/api/start');$('sign-out').hidden=false;if(invite){const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c])}else await list()}catch(e){message(e.message)}}})
- google.accounts.id.renderButton(box,{theme:'outline',size:'large',type:'standard',shape:'pill',text:'signin_with',locale:'pt-BR',width:Math.min(300,Math.floor(box.clientWidth)||300)})
+ let previousWidth=0
+ let observer
+ const render=()=>{
+  if(!box.isConnected){observer?.disconnect();return}
+  const width=Math.min(400,Math.floor(box.clientWidth)-16)
+  if(width<1||width===previousWidth)return
+  previousWidth=width
+  box.replaceChildren()
+  google.accounts.id.renderButton(box,{theme:'outline',size:'large',type:'standard',shape:'pill',text:'signin_with',locale:'pt-BR',width})
+ }
+ render()
+ observer=new ResizeObserver(render)
+ observer.observe(box)
  }catch(e){message('Não foi possível iniciar o login: '+e.message)}}
 async function list(){const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
 function url(c,stage){return '/api/contracts/document?id='+encodeURIComponent(c.id)+'&stage='+encodeURIComponent(stage)}

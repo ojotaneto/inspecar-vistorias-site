@@ -123,7 +123,8 @@ async function api(path,b){
  return data
 }
 window.onunhandledrejection=e=>showPanel('Não foi possível concluir','<p>'+clean(e.reason instanceof TypeError?'Confira sua conexão e tente novamente.':e.reason.message)+'</p><button class="contact" onclick="location.reload()">Atualizar</button>')
-let googleLibrary,googleGeneration=0,googleChallengeQueue=Promise.resolve()
+let googleLibrary,googleGeneration=0,googleChallengeQueue=Promise.resolve(),googleSizeObserver
+panel.addEventListener('close',()=>googleSizeObserver?.disconnect())
 function loadGoogle(){
  if(window.google?.accounts?.id)return Promise.resolve()
  if(!googleLibrary)googleLibrary=new Promise((resolve,reject)=>{
@@ -137,6 +138,7 @@ function loadGoogle(){
  return googleLibrary
 }
 async function googleButton(after){
+ googleSizeObserver?.disconnect()
  const box=el('googleButton'),generation=++googleGeneration
  const current=()=>panel.open&&box.isConnected&&generation===googleGeneration
  try{
@@ -161,8 +163,20 @@ async function googleButton(after){
    }
   }})
   if(!current())return
-  box.textContent=''
-  window.google.accounts.id.renderButton(box,{theme:'outline',type:'standard',size:'large',shape:'pill',text:'signin_with',logo_alignment:'left',locale:'pt-BR',width:Math.min(300,Math.floor(box.clientWidth)||300)})
+  let previousWidth=0,observer
+  const render=()=>{
+   if(!current()){observer?.disconnect();return}
+   // Google accepts at most 400px; reserve room for its wrapper and iframe border.
+   const width=Math.min(400,Math.floor(box.clientWidth)-16)
+   if(width<1||width===previousWidth)return
+   previousWidth=width
+   box.replaceChildren()
+   window.google.accounts.id.renderButton(box,{theme:'outline',type:'standard',size:'large',shape:'pill',text:'signin_with',logo_alignment:'left',locale:'pt-BR',width})
+  }
+  render()
+  observer=new ResizeObserver(render)
+  googleSizeObserver=observer
+  observer.observe(box)
  }catch{
   if(!current())return
   box.textContent='Google indisponível. Tente novamente em instantes.'
