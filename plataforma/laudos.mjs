@@ -1,5 +1,6 @@
 import {randomUUID as uid,createHash} from 'node:crypto'
 import {writeFileSync,unlinkSync,readFileSync} from 'node:fs'
+import {reportMaps,appendMaps} from './mapas.mjs'
 import {join} from 'node:path'
 
 const stateNames={open:'Em elaboração',finished:'Finalizado',deleted:'Excluído'}
@@ -9,7 +10,7 @@ const basic=[
 const mechanical=[...basic,'Motor | Nível e condição do óleo','Motor | Arrefecimento e vazamentos','Motor | Endoscopia e condição interna acessível','Motor | Ruídos anormais','Motor | Marcha lenta e funcionamento','Transmissão | Funcionamento do câmbio','Transmissão | Ruídos e vazamentos','Transmissão | Embreagem','Suspensão | Amortecedores, molas e buchas','Suspensão | Articulações e coifas','Freios | Discos, pastilhas e funcionamento','Freios | Fluido e vazamentos','Eletrônica | Scanner e módulos disponíveis','Quilometragem | Coerência entre módulos e registros','Quilometragem | Contato com concessionária quando possível','Rodagem | Teste autorizado pelo vendedor','Rodagem | Direção, retomada, vibrações e ruídos']
 const defaultTemplate='CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE VISTORIA VEICULAR\nIdentificador: {{codigo}}\nContratante: {{cliente}} — CPF: {{cpf}}\nLoja/vendedor: {{loja}} — identificação: {{documento_loja}}\nRepresentante: {{representante}} — CPF: {{cpf_representante}}\nPrestadora: {{prestadora}}\nVeículo: {{veiculo}} — placa {{placa}}\nServiço: {{servico}} — data: {{data}}\nValor e condições: {{valor}}\n\n[Inserir cláusulas aprovadas pela INSPECAR: escopo, limites, condições de pagamento, deslocamento, autorizações, uso de imagem e dados, cancelamento.]\n\nAssinaturas: contratante, representante da loja/vendedor e INSPECAR.'
 const sha=x=>createHash('sha256').update(x).digest('hex')
-function pdf(title,lines){
+function pdf(title,lines,maps=[],plate=''){
  const normalized=s=>String(s).replace(/[\u2010-\u2015]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[^\x20-\xff\n]/g,'?')
  const wrap=s=>normalized(s).split('\n').flatMap(line=>{const chunks=[];while(line.length>86){let n=line.lastIndexOf(' ',86);if(n<20)n=86;chunks.push(line.slice(0,n));line=line.slice(n).trimStart()}chunks.push(line);return chunks})
  const words=lines.flatMap(wrap),pages=[]
@@ -21,10 +22,15 @@ function pdf(title,lines){
  const content=['BT /F1 17 Tf 45 790 Td <'+hex('INSPECAR | '+title)+'> Tj ET','BT /F1 10 Tf 45 758 Td 15 TL',...pages[i].map((x,n)=>(n?'T* ':'')+'<'+hex(x)+'> Tj'),'ET','BT /F1 9 Tf 45 34 Td <'+hex('Página '+(i+1)+' de '+pages.length)+'> Tj ET'].join('\n')
  obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents '+stream+' 0 R >>','<< /Length '+Buffer.byteLength(content)+' >>\nstream\n'+content+'\nendstream')
  }
- obj[1]='<< /Type /Pages /Kids ['+refs.join(' ')+'] /Count '+pages.length+' >>'
- let out='%PDF-1.4\n',offsets=[0];obj.forEach((x,i)=>{offsets.push(Buffer.byteLength(out));out+=(i+1)+' 0 obj\n'+x+'\nendobj\n'})
- const at=Buffer.byteLength(out);out+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+at+'\n%%EOF\n'
- return Buffer.from(out)
+ appendMaps(maps,plate,obj,refs,hex)
+ if(maps.length)for(let i=0;i<pages.length;i++){
+  const n=parseInt(refs[i]),content=obj[n].split('\nstream\n')[1].split('\nendstream')[0].replace(hex('Página '+(i+1)+' de '+pages.length),hex('Página '+(i+1)+' de '+refs.length))
+  obj[n]='<< /Length '+content.length+' >>\nstream\n'+content+'\nendstream'
+ }
+ obj[1]='<< /Type /Pages /Kids ['+refs.join(' ')+'] /Count '+refs.length+' >>'
+ let out='%PDF-1.4\n',offsets=[0];obj.forEach((x,i)=>{offsets.push(out.length);out+=(i+1)+' 0 obj\n'+x+'\nendobj\n'})
+ const at=out.length;out+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+at+'\n%%EOF\n'
+ return Buffer.from(out,'latin1')
 }
 export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,vault,contracts}){
  db.exec(`
@@ -46,6 +52,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  const isStaff=email=>!!one('SELECT email FROM inspector_roles WHERE email=? AND active=1',email)
  const audit=(visit,actor,event,detail='')=>run('INSERT INTO inspection_audit VALUES(?,?,?,?,?,?)',uid(),visit,actor,event,detail,Date.now())
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
+ const maps=reportMaps({db,run,one,folder,vault,check})
  const job=id=>one('SELECT * FROM inspection_jobs WHERE visit=?',id)
  const report=id=>one('SELECT * FROM structured_reports WHERE visit=?',id)
  const visit=id=>one('SELECT * FROM visits WHERE id=?',id)
@@ -69,6 +76,13 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all("SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? AND NOT EXISTS(SELECT 1 FROM structured_reports sr WHERE sr.visit=v.id AND sr.status='deleted') ORDER BY day DESC",actor)
   return send({owner,visits:rows.map(v=>({...v,pdfId:v.report||null,...detail(v.id,owner)})),...(owner?{staff:all('SELECT * FROM inspector_roles ORDER BY name'),templates:all('SELECT * FROM inspection_templates'),audit:all('SELECT * FROM inspection_audit ORDER BY at DESC LIMIT 150'),docNames}: {})})
  }
+ if(path==='/api/laudos/mapas'&&!post){
+  const id=url.searchParams.get('id')
+  canWork(id,me,owner)
+  const current=report(id)
+  check(current?.status==='open'&&(owner||current.author===actor),'Laudo indisponível',404)
+  return send({revision:current.revision,maps:maps.load(id)})
+ }
  if(path==='/api/laudos/pdf'&&!post){
   const id=url.searchParams.get('id'),v=canWork(id,me,owner),a=report(id);check(v.report&&a?.status==='finished'&&(owner||a.author===actor),'Laudo indisponível',404)
   return download(r,vault.fileRead(v.report),'inspecar-laudo-'+v.plate)
@@ -84,7 +98,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  }
  check(post,'Página não encontrada',404)
  check(owner||me?.role==='inspector','Página não encontrada',404)
- const b=await read(q)
+ const b=await read(q,path==='/api/laudos/save'||path==='/api/laudos/finish')
  if(!owner)check(isStaff(actor),'Acesso revogado',404)
  if(path==='/api/laudos/staff'){
   canOwner(owner);const email=txt(b.email).toLowerCase();check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email!==ownerEmail&&email!=='admin@inspecar.local','E-mail inválido');check(typeof b.active==='boolean')
@@ -138,13 +152,15 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   }
   const vehicle=String(b.vehicle||'').trim().slice(0,150),km=String(b.km||'').trim().slice(0,80),conclusion=String(b.conclusion||''),notes=String(b.notes||'').trim().slice(0,2500),video=current.video
   check(['','Aprovado','Aprovado com ressalvas','Reprovado','Inconclusivo'].includes(conclusion))
-  if(path.endsWith('/save')){run('UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,revision=revision+1 WHERE visit=?',JSON.stringify(answers),vehicle,km,conclusion,notes,id);audit(id,actor,'rascunho salvo');return send({})}
+  check(b.maps!==undefined||!maps.lookup(id),'Há um mapa salvo. Atualize a página antes de continuar.',409)
+  const views=maps.validate(b.maps===undefined?[]:b.maps,path.endsWith('/finish'))
+  if(path.endsWith('/save')){maps.save(id,views,atomic,()=>{run('UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,revision=revision+1 WHERE visit=?',JSON.stringify(answers),vehicle,km,conclusion,notes,id);audit(id,actor,'rascunho salvo')});return send({})}
   check(Object.keys(answers).length===checklist.length&&vehicle&&km&&conclusion&&notes,'Preencha todos os itens, identificação, quilometragem, conclusão e observações')
   if(conclusion==='Aprovado')check(!Object.values(answers).some(a=>['Reprovado','Não verificado','Atenção'].includes(a.status)),'Revise a conclusão: há itens com ressalvas ou não verificados')
   const author=one('SELECT name FROM inspector_roles WHERE email=?',current.author)?.name||'Neto'
-  const file=uid(),bytes=pdf('Laudo de avaliação veicular',['Laudo: '+id,'Veículo: '+vehicle+' | Placa: '+v.plate,'Data: '+v.day+' | KM informado: '+km,'Serviço: '+(v.service==='cautelar'?'Cautelar':'Mecânica completa'),'Avaliador: '+author,'Checklist versão '+current.template_version,'','RESULTADO: '+conclusion,'Observações: '+notes,'',...checklist.flatMap((x,i)=>[(i+1)+'. '+x+' — '+answers[i].status, ...(answers[i].note?['Observação: '+answers[i].note]:[])])])
+  const file=uid(),bytes=pdf('Laudo de avaliação veicular',['Laudo: '+id,'Veículo: '+vehicle+' | Placa: '+v.plate,'Data: '+v.day+' | KM informado: '+km,'Serviço: '+(v.service==='cautelar'?'Cautelar':'Mecânica completa'),'Avaliador: '+author,'Checklist versão '+current.template_version,'','RESULTADO: '+conclusion,'Observações: '+notes,'',...checklist.flatMap((x,i)=>[(i+1)+'. '+x+' — '+answers[i].status, ...(answers[i].note?['Observação: '+answers[i].note]:[])])],views,v.plate)
   const filePath=join(folder,file);vault.fileWrite(file,bytes)
-  try{atomic(()=>{run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}return send({})
+  try{maps.save(id,[],atomic,()=>{run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}return send({})
  }
  if(path==='/api/laudos/video'){
   check(current?.status==='finished'&&(owner||current.author===actor),'Laudo não finalizado');const video=youtube(b.video);check(video,'Informe um vídeo');run('UPDATE structured_reports SET video=? WHERE visit=?',video,id);audit(id,actor,'vídeo vinculado',video);return send({})

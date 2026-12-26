@@ -56,6 +56,7 @@ function render(){
   if(data.owner&&r.status!=='deleted')html+=panel('Excluir laudo','<p>Retira o acesso do cliente e da equipe; mantém trilha de auditoria e o registro histórico.</p>'+form('delete',v.id,area('reason','Motivo da exclusão'),'Excluir laudo'))
  }
  view.innerHTML=html
+ if($('checklistForm'))installBodyMap($('checklistForm'),v.id,v.report.revision,request)
  sellerDispatch($('seller-dispatch'),v.id,v.delivery,request)
 }
 $('reportView').addEventListener('submit',async e=>{
@@ -66,7 +67,9 @@ $('reportView').addEventListener('submit',async e=>{
   if(!data.templates.find(t=>t.kind==='contract')?.approved){feedback(f,'O modelo de contrato está em rascunho. Clique em Revisar e aprovar modelo acima.', 'error',true);return}
   for(const [k,label,max] of contractFields){if(!fields[k]?.trim()||fields[k].length>max){feedback(f,'Preencha corretamente: '+label+'.','error');f.elements[k].focus();f.elements[k].reportValidity();return}}
  }
- if(f.id==='checklistForm'){action=e.submitter?.value||'save';fields.answers={};for(const k of Object.keys(fields))if(k.startsWith('status_')){const i=k.slice(7);fields.answers[i]={status:fields[k],note:fields['note_'+i]};delete fields[k];delete fields['note_'+i]}fields.revision=Number(fields.revision)}
+ if(f.id==='checklistForm'){action=e.submitter?.value||'save';fields.answers={};for(const k of Object.keys(fields))if(k.startsWith('status_')){const i=k.slice(7);fields.answers[i]={status:fields[k],note:fields['note_'+i]};delete fields[k];delete fields['note_'+i]}fields.revision=Number(fields.revision)
+  try{fields.maps=f.getMaps(action==='finish')}catch(e){say(e.message);return}
+ }
  if(['delete','finish','verify','reset'].includes(action)&&!confirm(action==='delete'?'Excluir o acesso ao laudo?':action==='reset'?'Invalidar o contrato atual? O checklist será bloqueado até uma nova conferência.':action==='verify'?'Confirma que conferiu todos os documentos e assinaturas?':'Finalizar o laudo? Os resultados não poderão ser editados.'))return
  for(const k of ['approved','signers','integrity','docs','authority'])if(k in fields)fields[k]=true
  if(action==='assign'&&fields.email==='owner')fields.email=''

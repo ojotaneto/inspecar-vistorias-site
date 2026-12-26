@@ -1,3 +1,5 @@
+import {deflateSync} from 'node:zlib'
+import ink from './public/tinta.js'
 import {spawn} from 'node:child_process'
 import {mkdtempSync,rmSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os';import {join} from 'node:path';import assert from 'node:assert/strict';import {generateKeyPairSync,sign} from 'node:crypto'
@@ -179,8 +181,34 @@ try{
  assert(!(await buyer(uri)).report)
  const checklist=(await a('/api/laudos/data')).visits.find(x=>x.id===v).report.checklist
  assert(checklist.some(x=>x.includes('Câmara de combustão')))
- await a('/api/laudos/finish',{id:v,revision:0,answers:Object.fromEntries(checklist.map((_,i)=>[i,{status:'OK'}])),vehicle:'Teste',km:'50200',conclusion:'Aprovado',notes:'Teste'})
- await a('/admin/release',{id:v},400)
+ // An enclosed panel with two separate regions and an open background.
+ const pixels=Buffer.alloc(48*36,255)
+ for(let i=2;i<=45;i++)pixels[2*48+i]=pixels[33*48+i]=0
+ for(let i=2;i<=33;i++)pixels[48*i+2]=pixels[48*i+45]=pixels[48*i+24]=0
+ const closed=ink.regions(pixels,48,36,false)
+ assert(closed[0]<0&&closed[500]>0&&closed[510]>0&&closed[500]!==closed[510])
+ pixels[2*48+10]=255
+ assert(ink.regions(pixels,48,36,false)[500]<0)
+ assert(ink.regions(pixels,48,36,true)[500]>0)
+ const mark={points:[500,510],color:0,part:'Capô',note:'Repintura identificada.'}
+ const vista={w:48,h:36,data:deflateSync(pixels).toString('base64'),seal:true,title:'Frente',marks:[mark]}
+ const route='/api/laudos/mapas?id='+v
+ await buyer(route,null,404);await inspector(route,null,404)
+ const reportInput={id:v,revision:0,answers:Object.fromEntries(checklist.map((_,i)=>[i,{status:'OK'}])),vehicle:'Teste',km:'50200',conclusion:'Aprovado',notes:'Teste'}
+ for(const bad of [{data:'ABCD'},{w:65000},{marks:[mark,mark]},{marks:[{...mark,points:[0]}]}]){
+  await a('/api/laudos/save',{...reportInput,maps:[{...vista,...bad}]},400)
+ }
+ await a('/api/laudos/save',{...reportInput,maps:[vista]})
+ assert.deepEqual(await a(route),{revision:1,maps:[vista]})
+ await a('/api/laudos/finish',{...reportInput,revision:1},409)
+ await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[]}]},400)
+ await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
+ const mapPdf=await a('/api/laudos/pdf?id='+v)
+ assert(mapPdf.includes(Buffer.from('/Count 3 ')))
+ assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,3)
+ assert(mapPdf.includes(Buffer.from(Buffer.from(mark.part,'latin1').toString('hex'))))
+ await a(route,null,404)
+  await a('/admin/release',{id:v},400)
  assert.equal((await buyer(uri)).file,null)
  assert(!(await a(uri)).progress.canRelease)
  await pay(id,'saldo',76910)
@@ -188,6 +216,7 @@ try{
  assert.equal((await buyer(uri)).file,null)
  await a('/admin/release',{id:v})
  assert((await buyer(uri)).file)
+ assert.deepEqual(await buyer('/file/'+(await buyer(uri)).file),mapPdf)
  assert((await buyer('/api/me')).visits[0].report)
  const l2=await create('cautelar')
  const second=await dig(buyer,'generate',{...form,...l2})

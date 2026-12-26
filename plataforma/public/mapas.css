@@ -1,0 +1,50 @@
+#checklistForm .body-map{
+ --line:#42464c;--sun:#ffa371;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;
+ padding:18px;background:#191b1e;border:1px solid #3a3d43;border-radius:14px;margin:8px 0 15px;
+ min-width:0;max-width:100%;color:#f6f5f1;text-align:left;line-height:1.45
+}
+.body-map [data-work],.body-map [data-detail]{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#checklistForm .body-map [hidden],.body-map [data-status]:empty{display:none!important}
+#checklistForm .body-map :is(h3,p){margin:0}
+#checklistForm .body-map h3{font-size:19px;letter-spacing:-.5px}
+#checklistForm .body-map p{font-size:14px;line-height:1.5;font-weight:400;color:#c4c8cf}
+#checklistForm .body-map [data-status]{color:#ffc09b}
+.body-map :is(.map-top,.map-head,.map-tools,.map-actions,.map-colors,.map-zoom,.map-index,.map-tabs){display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.body-map :is(.map-index,.map-tabs,.map-colors){justify-content:flex-start}
+.body-map :is(.map-index,.map-tabs):empty{display:none}
+.body-map [data-title]{flex:1 1 150px}
+#checklistForm .body-map button{
+ font:inherit;font-size:13px;line-height:1.2;min-height:40px;max-width:100%;width:auto;cursor:pointer;overflow-wrap:anywhere;
+ display:inline-flex;justify-content:center;align-items:center;gap:8px;padding:9px 12px;border-radius:9px;
+ border:1px solid var(--line);background:#23262b;color:#f3f3f2;margin:0
+}
+#checklistForm .body-map [data-add]{color:#16181b;background:#ff8447;border-color:#ff8447;font-weight:700}
+#checklistForm .body-map button[aria-pressed=true]{border-color:#ff955b;color:#ffb58d;background:#39281e}
+#checklistForm .body-map [data-remove],#checklistForm .body-map [data-erase]{border:none;color:#ffb8a4;background:none;padding-inline:3px}
+.body-map .map-frame{overflow:auto;background:white;border-radius:10px;max-height:62vh;overscroll-behavior:contain}
+.body-map canvas{display:block;width:100%;max-width:none;cursor:crosshair;height:auto;touch-action:manipulation}
+.body-map .zoom-2{width:200%}.body-map .zoom-3{width:300%}.body-map .zoom-4{width:400%}.body-map .zoom-5{width:500%}
+.body-map .ink-0{--ink:#ff984f}.body-map .ink-1{--ink:#56b9f3}.body-map .ink-2{--ink:#f86777}
+.body-map .ink-3{--ink:#52d2aa}.body-map .ink-4{--ink:#b59aff}.body-map .ink-5{--ink:#f6d445}
+#checklistForm .body-map .map-colors button{padding:0;width:34px;height:34px;min-height:34px;border-radius:50%;background:var(--ink);color:#111;font-size:19px;border:2px solid #191b1e}
+#checklistForm .body-map .map-colors [aria-pressed=true]{box-shadow:0 0 0 2px #fff}
+.body-map .map-index button:before{content:"";width:11px;height:11px;flex:none;border-radius:3px;background:var(--ink)}
+.body-map .map-zoom span{font-size:13px;font-variant-numeric:tabular-nums}
+#checklistForm .body-map .map-zoom button{font-size:20px;padding:6px;width:40px}
+#checklistForm .body-map label{display:grid;gap:7px;color:#e3e5e8;font-size:14px;font-weight:600;margin:0}
+#checklistForm .body-map input:not([type=checkbox]),#checklistForm .body-map textarea{display:block;min-width:0;width:100%;border:1px solid #4c5056;background:#16181b;border-radius:8px;margin:0;color:#fff;padding:11px;font-family:inherit;font-weight:400;line-height:1.4;font-size:16px;resize:vertical}
+#checklistForm .body-map .map-actions label,#checklistForm .body-map label.map-join{display:flex;align-items:center;font-weight:500;min-height:42px}
+#checklistForm .body-map input[type=checkbox]{width:20px!important;height:20px;flex:none;min-height:0;padding:0;margin:0;accent-color:#e85d25}
+.body-map [data-detail],.body-map [data-ask]{padding:14px;border:1px solid #393e45;background:#22252a;border-radius:10px}
+@media(max-width:600px){
+ #checklistForm .body-map{padding:12px;margin-inline:0}
+ .body-map .map-colors{gap:5px}
+ #checklistForm .body-map .map-colors button{width:32px;height:32px;min-height:32px}
+ .body-map .map-head input{flex-basis:100%}
+ .body-map .map-frame{max-height:52vh}
+ .body-map .map-tools{gap:12px}
+}
+#checklistForm .body-map [data-target]{font-size:13px;color:#c5c8cb}
+#checklistForm .body-map [data-new]{min-height:34px;color:#ffa371;padding:6px 10px}
+.body-map .map-index{max-height:132px;overflow:auto;justify-content:flex-start}
+#checklistForm .body-map .map-index button{max-width:100%;white-space:normal;text-align:left}

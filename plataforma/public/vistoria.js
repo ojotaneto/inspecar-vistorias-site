@@ -141,6 +141,7 @@
     section('docs','Contratos e assinaturas',documents())+section('money','Financeiro',finance())+(v.buyer?help():'')+section('report',v.buyer?'Laudo da vistoria':'Checklist e laudo',report())
   }
   root.innerHTML=heading+overview+`<div class="layout">${steps()}<div class="blocks">${blocks}</div></div>`
+  if($('checklistForm'))installBodyMap($('checklistForm'),id,v.report.revision,api)
   for(const key of (keep?opened:[v.pending||v.agreement?.sign?'docs':v.report?.editable?'report':'money']))if($(key))$(key).open=true
   if(v.delivery&&$('seller-dispatch')){
    sellerDispatch($('seller-dispatch'),id,v.delivery,api)
@@ -237,9 +238,10 @@
     await digital('sign',{id:v.contractId,name:b.name,cpf:b.cpf,accept:b.accept==='on',hash:v.agreement.hash})
    }else if(key==='checklistForm'){
     const action=e.submitter?.value==='finish'?'finish':'save'
+    const maps=f.getMaps(action==='finish')
     if(action==='finish'&&!confirm('Finalizar a vistoria e gerar o laudo?'))return
     const answers=Object.fromEntries(v.report.checklist.map((_,i)=>[i,{status:b['status_'+i],note:b['note_'+i]}]))
-    await api('/api/laudos/'+action,{id,revision:v.report.revision,answers,km:b.km,vehicle:b.vehicle,notes:b.notes,conclusion:b.conclusion})
+    await api('/api/laudos/'+action,{id,revision:v.report.revision,maps,answers,km:b.km,vehicle:b.vehicle,notes:b.notes,conclusion:b.conclusion})
    }else if(key==='remove'){
     if(!confirm('Excluir o acesso ao laudo?'))return
     await api('/api/laudos/delete',{id,reason:b.reason})
