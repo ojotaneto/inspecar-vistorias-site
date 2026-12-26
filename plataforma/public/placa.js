@@ -144,14 +144,15 @@ async function googleButton(after){
  try{
   await loadGoogle()
   // Serializing the nonce requests avoids an earlier modal overwriting a newer challenge cookie.
-  const challenge=googleChallengeQueue.then(()=>current()?api('google/start',{}):null)
+  const challenge=googleChallengeQueue.then(()=>current()?api('google/start',{isolated:true}):null)
   googleChallengeQueue=challenge.catch(()=>{})
   const result=await challenge
   if(!current()||!result)return
+  const attempt=result.attempt
   window.google.accounts.id.initialize({client_id:result.clientId,nonce:result.nonce,auto_select:false,ux_mode:'popup',callback:async({credential})=>{
    if(!current())return
    try{
-    const result=await api('google',{credential})
+    const result=await api('google',{credential,attempt})
     if(['admin','inspector'].includes(result.role))return location.replace('/admin')
     await setup()
     if(current())await after()

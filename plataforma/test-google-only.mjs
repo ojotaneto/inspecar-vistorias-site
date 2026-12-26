@@ -19,7 +19,7 @@ const jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'test'}
 const proc=spawn(process.execPath,['--import','./deploy/mock-google.mjs','server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3840',ADMIN_GOOGLE_EMAIL:owner,GOOGLE_CLIENT_ID:client,TEST_PUBLIC_KEY:JSON.stringify(jwk),MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']})
 const session=()=>{let cookies={};return async(path,data,status=200)=>{const r=await fetch(base+path,{redirect:'manual',method:data==null?'GET':'POST',body:data==null?undefined:JSON.stringify(data),headers:{Cookie:Object.entries(cookies).map(([k,v])=>k+'='+v).join('; '),Origin:base}});for(const c of r.headers.getSetCookie()){const [k,v]=c.split(';')[0].split('=');cookies[k]=v}const text=await r.text();assert.equal(r.status,status,path+' '+text);return r.headers.get('content-type')?.includes('json')?JSON.parse(text):text}}
 const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url')
-async function google(req,email,sub,extra={},status=200){const {nonce}=await req('/api/google/start',{}),now=Math.floor(Date.now()/1000),header=enc({alg:'RS256',kid:'test'}),payload=enc({sub,iss:'https://accounts.google.com',email,email_verified:true,nonce,aud:client,iat:now,exp:now+300,name:'Conta Google',...extra}),data=header+'.'+payload;return req('/api/google',{credential:data+'.'+sign('RSA-SHA256',Buffer.from(data),privateKey).toString('base64url')},status)}
+async function google(req,email,sub,extra={},status=200,start){const {nonce,attempt}=start||await req('/api/google/start',{}),now=Math.floor(Date.now()/1000),header=enc({alg:'RS256',kid:'test'}),payload=enc({sub,iss:'https://accounts.google.com',email,email_verified:true,nonce,aud:client,iat:now,exp:now+300,name:'Conta Google',...extra}),data=header+'.'+payload;return req('/api/google',{attempt,credential:data+'.'+sign('RSA-SHA256',Buffer.from(data),privateKey).toString('base64url')},status)}
 try{
  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('startup')),6000);proc.stdout.on('data',b=>{if(String(b).includes(base)){clearTimeout(timer);resolve()}})})
  const old=session(),work=session(),other=session(),fresh=session(),admin=session(),attacker=session()
@@ -52,5 +52,15 @@ try{
  await old('/api/me',null,401)
  await google(old,'old@gmail.com','old-sub')
  assert.equal((await old('/api/me')).orders[0].id,'old-order')
+ const multi=session()
+ const [first,second]=await Promise.all([1,2].map(()=>multi('/api/google/start',{isolated:true})))
+ assert.ok(first.attempt&&second.attempt)
+ assert.notEqual(first.attempt,second.attempt)
+ await google(session(),'tabs@gmail.com','tabs',{},401,first)
+ await google(multi,'tabs@gmail.com','tabs',{},200,first)
+ await google(multi,'tabs@gmail.com','tabs',{},401,first)
+ await google(multi,'tabs@gmail.com','tabs',{},200,second)
+ assert.equal((await multi('/api/start')).me.role,'client')
+ console.log('OK: duas abas, tentativa sem cookie, uso único.')
  console.log('OK: autenticação local encerrada, Gmail/Workspace legados vinculados sem perda de dados, Google exclusivo, sub protegido e contas externas legadas sem vinculação automática.')
 }finally{proc.kill();await new Promise(r=>proc.once('exit',r));rmSync(dir,{recursive:true,force:true})}

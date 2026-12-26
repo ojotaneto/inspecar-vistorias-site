@@ -255,25 +255,31 @@ const server=http.createServer(async(q,r)=>{
   const token=salt()
   sessions.delete(sid)
   sessions.set(digest(token),{id:row.id,googleSub,email,until:Date.now()+8*3600000})
-  r.setHeader('Set-Cookie','inspec_session='+token+flags+'; Max-Age=28800')
+  r.appendHeader('Set-Cookie','inspec_session='+token+flags+'; Max-Age=28800')
   return send({role:row.role==='client'&&googleSub&&laudos.isStaff(email)?'inspector':row.role})
  }
  if(post&&(path==='/api/google/start'||path==='/api/google')){
   check(googleId,'Login com Google ainda não configurado.',503)
   limit('google:'+(secure?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress),60,60000)
-  const challenge=digest(cookie('inspec_google'))
+  const body=await read(q)
+  const starting=path==='/api/google/start'
+  const attempt=starting?(body.isolated===true?salt():''):(body.attempt??'')
+  check(typeof attempt==='string'&&(!attempt||/^[a-f0-9]{48}$/.test(attempt)),'Login expirado. Tente novamente.',401)
+  const name=attempt?'inspec_google_'+attempt:'inspec_google'
+  const attrs=attempt?flags.replace('Path=/','Path=/api/google'):flags
+  const challenge=digest(cookie(name))
   if(path==='/api/google/start'){
-   const token=salt(),nonce=salt(),b=await read(q)
+   const token=salt(),nonce=salt(),b=body
    challenges.delete(challenge)
    const invite=b.invite?{token:txt(b.invite,43),role:txt(b.role,10)}:null
-   challenges.set(digest(token),{nonce,invite,until:Date.now()+600000})
-   r.setHeader('Set-Cookie','inspec_google='+token+flags+'; Max-Age=600')
-   return send({clientId:googleId,nonce})
+   challenges.set(digest(token),{nonce,invite,attempt,until:Date.now()+600000})
+   r.setHeader('Set-Cookie',name+'='+token+attrs+'; Max-Age=600')
+   return send({clientId:googleId,nonce,attempt})
   }
   const state=challenges.get(challenge)
   challenges.delete(challenge)
-  check(state&&state.until>Date.now(),'Login expirado. Tente novamente.',401)
-  const body=await read(q)
+  if(attempt)r.setHeader('Set-Cookie',name+'='+attrs+'; Max-Age=0')
+  check(state&&state.attempt===attempt&&state.until>Date.now(),'Login expirado. Tente novamente.',401)
   const user=await identity(body.credential,googleId,state.nonce).catch(()=>null)
   check(user,'Não foi possível confirmar sua conta Google.',401)
   const isOwner=user.email===ownerEmail

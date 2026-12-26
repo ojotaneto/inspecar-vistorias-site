@@ -6,12 +6,25 @@ const message=t=>$('message').textContent=t
 async function load(){cfg=await api('/api/start');$('sign-out').hidden=!cfg.me;if(invite){choose();return}if(!cfg.me){$('content').innerHTML='<div class="sig-card"><h2>Identifique-se</h2><p>Entre com o Google para continuar.</p><div class="sig-login" id="google-slot"></div><a class="sig-action secondary" href="/">Entrar pelo site</a></div>';await googleLogin();return}await list()}
 function choose(){$('content').innerHTML='<div class="sig-card"><h2>Eu sou:</h2><div class="sig-grid"><button class="sig-role" data-role="seller">Vendedor<small>Loja ou pessoa que está vendendo o veículo.</small></button><button class="sig-role" data-role="buyer">Quem está comprando o veículo<small>Contratante dos serviços da INSPECAR.</small></button></div><p class="sig-small">O link é pessoal e só funciona na conta autorizada.</p></div>';document.querySelectorAll('[data-role]').forEach(b=>b.onclick=()=>selectRole(b.dataset.role))}
 async function selectRole(value){role=value;message('');if(cfg.me){try{const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c]);return}catch(e){message(e.message+' Se necessário, saia e entre com a conta autorizada.')}}$('content').innerHTML='<div class="sig-card"><h2>'+ (role==='seller'?'Identificação do vendedor':'Identificação do comprador')+'</h2><p>Entre com a conta Google informada à INSPECAR. Use a mesma conta Google autorizada para o contrato.</p><div class="sig-login" id="google-slot"></div><button id="back" class="sig-action secondary">Voltar</button></div>';$('back').onclick=choose;await googleLogin()}
-async function googleLogin(){const box=$('google-slot');if(!cfg.google){box.textContent='Login Google indisponível. Fale com a INSPECAR.';return}try{
- const result=await api('/api/google/start',invite?{invite,role}:{})
+async function googleLogin(){const box=$('google-slot');let observer
+ const retry=error=>{
+  if(!box.isConnected)return
+  observer?.disconnect()
+  message(error)
+  const button=document.createElement('button')
+  button.className='sig-action secondary'
+  button.textContent='Tentar novamente com o Google'
+  button.onclick=()=>{message('');box.replaceChildren();googleLogin()}
+  box.replaceChildren(button)
+ }
+ if(!cfg.google){box.textContent='Login Google indisponível. Fale com a INSPECAR.';return}try{
+ const result=await api('/api/google/start',invite?{invite,role,isolated:true}:{isolated:true})
  if(!window.google?.accounts){await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=ok;s.onerror=no;document.head.append(s)})}
- google.accounts.id.initialize({client_id:result.clientId,nonce:result.nonce,ux_mode:'popup',auto_select:false,callback:async({credential})=>{try{await api('/api/google',{credential});cfg=await api('/api/start');$('sign-out').hidden=false;if(invite){const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c])}else await list()}catch(e){message(e.message)}}})
+ if(!box.isConnected)return
+ google.accounts.id.initialize({client_id:result.clientId,nonce:result.nonce,ux_mode:'popup',auto_select:false,callback:async({credential})=>{if(!box.isConnected)return
+  try{await api('/api/google',{credential,attempt:result.attempt})}catch(e){retry(e.message);return}
+  try{cfg=await api('/api/start');$('sign-out').hidden=false;if(invite){const c=await api('/api/contracts/claim',{token:invite,role});history.replaceState(null,'','/assinar?id='+encodeURIComponent(c.id));activeId=c.id;show([c])}else await list()}catch(e){message(e.message)}}})
  let previousWidth=0
- let observer
  const render=()=>{
   if(!box.isConnected){observer?.disconnect();return}
   const width=Math.min(400,Math.floor(box.clientWidth)-16)
@@ -23,7 +36,7 @@ async function googleLogin(){const box=$('google-slot');if(!cfg.google){box.text
  render()
  observer=new ResizeObserver(render)
  observer.observe(box)
- }catch(e){message('Não foi possível iniciar o login: '+e.message)}}
+ }catch(e){retry('Não foi possível iniciar o login: '+e.message)}}
 async function list(){if(initial)return intake();const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
 function url(c,stage){return '/api/contracts/document?id='+encodeURIComponent(c.id)+'&stage='+encodeURIComponent(stage)}
 function show(rows){message('');$('content').innerHTML=(rows.length?rows.map(c=>{if(c.digital)return card(c);const last=c.documents.some(d=>d.stage==='company')?'company':c.documents.some(d=>d.stage==='seller')?'seller':c.documents.some(d=>d.stage==='buyer')?'buyer':'original';const signing=c.next===c.role;return '<section class="sig-card"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinaturas conferidas':signing?'Aguardando sua assinatura':'Aguardando demais assinaturas ou conferência')+'</span></div><p>'+(c.role==='seller'?'Você tem acesso apenas à autorização do vendedor, não ao laudo nem aos pagamentos do comprador.':'O contrato fica disponível na sua conta. O laudo só será liberado após a quitação integral e a confirmação da finalização da vistoria pelo avaliador.')+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Baixar original</a>'+(last!=='original'?'<a class="sig-action secondary" href="'+url(c,last)+'">Baixar '+esc(names[last])+'</a>':'')+'</div>'+(signing?'<div class="sig-warn"><strong>Como assinar</strong><p>Baixe o PDF original, entre no portal Gov.br com conta prata ou ouro, posicione sua assinatura no espaço indicado e salve o PDF assinado sem imprimir ou converter. Envie o arquivo abaixo.</p><a class="sig-action" href="'+gov+'" target="_blank" rel="noopener noreferrer">Assinar no Gov.br</a></div><form data-id="'+esc(c.id)+'" data-stage="'+esc(c.role)+'"><label>PDF assinado<input name="file" type="file" accept=".pdf,application/pdf" required></label><button class="sig-action">Enviar assinatura para conferência</button></form>':'')+'</section>'}).join(''):'<div class="sig-card"><p>Nenhum documento disponível nesta conta.</p></div>')+'<div class="sig-actions"><a class="sig-action secondary" href="/assinar">Ver todos os meus contratos</a></div>';wire(rows);document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;try{await api(url({id:f.dataset.id},f.dataset.stage),f.file.files[0]);const all=await api('/api/contracts/mine');show(all.filter(c=>c.id===f.dataset.id));message('PDF recebido. A INSPECAR conferirá a assinatura no ITI.')}catch(err){message(err.message);btn.disabled=false}})}
