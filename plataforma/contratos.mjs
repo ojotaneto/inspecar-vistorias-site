@@ -1,8 +1,9 @@
+import {digitalFlow} from './digital.mjs'
 import {randomUUID as uid,randomBytes,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 const templates=JSON.parse(readFileSync(new URL('./contratos-padrao.json',import.meta.url),'utf8'))
 const sha=b=>createHash('sha256').update(b).digest('hex'),token=()=>randomBytes(32).toString('base64url'),now=()=>Date.now()
-const company='OLV Locadora de Veículos LTDA (INSPECAR), CNPJ 56.388.600/0001-23, endereço Av. Ulisses Montarroyos, 6036'
+const company='INSPECAR, CNPJ 56.388.600/0001-23, endereço Av. Ulisses Montarroyos, 6036'
 const labels={cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',busca:'CarHunter',vendedor:'Autorização do vendedor'}
 const br=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const roleName={buyer:'Comprador',seller:'Vendedor',company:'INSPECAR'}
@@ -15,7 +16,7 @@ function signaturePdf(title,text,roles,code){
  const wrap=line=>{const a=[];line=normalize(line);while(line.length>85){let n=line.lastIndexOf(' ',85);if(n<15)n=85;a.push(line.slice(0,n));line=line.slice(n).trimStart()}a.push(line);return a}
  const lines=text.split('\n').flatMap(wrap),pages=[]
  while(lines.length)pages.push(lines.splice(0,44))
- pages.push(['ASSINATURAS ELETRÔNICAS','Documento '+code,'Assine pelo portal Gov.br com conta prata ou ouro.','Preserve o PDF original e não imprima ou converta.','','Use os espaços abaixo para posicionar as assinaturas digitais.',''])
+ if(roles.length)pages.push(['ASSINATURAS ELETRÔNICAS','Documento '+code,'Assine pelo portal Gov.br com conta prata ou ouro.','Preserve o PDF original e não imprima ou converta.','','Use os espaços abaixo para posicionar as assinaturas digitais.',''])
  const obj=['<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
  const h=s=>Buffer.from(normalize(s),'latin1').toString('hex'),refs=[]
  for(let i=0;i<pages.length;i++){
@@ -30,7 +31,7 @@ function signaturePdf(title,text,roles,code){
  const at=Buffer.byteLength(out);out+='xref\n0 '+offset.length+'\n0000000000 65535 f \n'+offset.slice(1).map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offset.length+' /Root 1 0 R >>\nstartxref\n'+at+'\n%%EOF\n'
  return Buffer.from(out)
 }
-export function createContracts({db,one,all,run,check,txt,read,vault,prices,ownerEmail}){
+export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,one,all,run,check,txt,read,vault,prices,ownerEmail}){
  db.exec(`
  CREATE TABLE IF NOT EXISTS contracts_v3(id TEXT PRIMARY KEY,target TEXT NOT NULL,kind TEXT NOT NULL,buyer TEXT NOT NULL REFERENCES users(id),seller_email TEXT,seller_user TEXT REFERENCES users(id),version INTEGER NOT NULL,created INTEGER NOT NULL,quote TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,verified INTEGER,verified_by TEXT,proof TEXT);
  CREATE UNIQUE INDEX IF NOT EXISTS active_contract_v3 ON contracts_v3(target,kind) WHERE active=1;
@@ -46,9 +47,9 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
  const doc=(id,stage)=>one('SELECT * FROM contract_files_v3 WHERE contract=? AND stage=?',id,stage)
  const role=(c,me,owner)=>owner?'company':me?.role==='inspector'?null:c.kind==='vendedor'&&c.seller_user===me?.id?'seller':c.kind!=='vendedor'&&c.buyer===me?.id?'buyer':null
  const next=c=>c.verified?null:c.kind==='vendedor'?doc(c.id,'seller')?null:'seller':!doc(c.id,'buyer')?'buyer':!doc(c.id,'company')?'company':null
- const summary=(c,me,owner)=>({id:c.id,target:c.target,kind:c.kind,title:labels[c.kind],role:role(c,me,owner),verified:!!c.verified,next:next(c),created:c.created,documents:files(c.id),...(owner?{sellerEmail:c.seller_email,quote:JSON.parse(c.quote),version:c.version}:{} )})
+ const summary=(c,me,owner)=>({...digital.details(c,me,owner),id:c.id,target:c.target,kind:c.kind,title:labels[c.kind],role:role(c,me,owner),verified:!!c.verified,next:next(c),created:c.created,documents:files(c.id),...(owner?{sellerEmail:c.seller_email,quote:JSON.parse(c.quote),version:c.version}:{} )})
  const contractForVisit=v=>v.caseId?by(v.caseId,'busca'):by(v.id,v.service)
- const visitState=v=>{const a=contractForVisit(v),s=by(v.id,'vendedor');return {exists:!!(a||s),ready:!!a?.verified&&!!s?.verified,buyer:a?.id||null,seller:s?.id||null}}
+ const visitState=v=>{const a=contractForVisit(v),s=by(v.id,'vendedor');return {exists:!!(a||s),ready:!!a?.verified&&!!s?.verified&&digital.ready(v,a,s),buyer:a?.id||null,seller:s?.id||null}}
  function invitation(raw,claimed){
   check(typeof raw==='string'&&keyRE.test(raw)&&['buyer','seller'].includes(claimed),'Convite inválido ou expirado',404)
   const i=one('SELECT * FROM contract_invites_v3 WHERE hash=? AND revoked=0 AND until>?',sha(raw),now()),c=i&&record(i.contract)
@@ -80,6 +81,7 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
  function generate(b,me){
   const target=field(b,'target','vistoria ou busca',80),kind=field(b,'kind','modalidade',15)
   check(['visit','case'].includes(kind),'Escolha a modalidade')
+  check(!digital.target(target),'Use o fluxo digital para este atendimento.',409)
   const v=kind==='visit'?one('SELECT * FROM visits WHERE id=?',target):null
   const c=kind==='case'?one('SELECT * FROM cases WHERE id=?',target):v?.caseId?one('SELECT * FROM cases WHERE id=?',v.caseId):null
   check(kind==='visit'?v&&v.status==='Agendada':c,'Registro não encontrado ou já concluído',404)
@@ -91,7 +93,7 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
   // O campo data e local é preenchido pela data do contrato e a cidade-base, não por um certificado futuro.
   buyerVars['data e local']=d+', Jaboatão dos Guararapes - PE'
   const quote={price:kind==='case'?amount(p.busca,'CarHunter'):v.caseId?0:amount(p[v.service],'vistoria'),mechanical:amount(p.completa,'vistoria mecânica'),travel:kind==='visit'?amount(b.travel??0,'deslocamento'):0,credit:0,creditId:null}
-  if(v&&!v.caseId&&b.credit){const cr=one("SELECT * FROM orders WHERE id=? AND user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL",b.credit,person.id,v.plate);check(cr&&!one('SELECT 1 FROM agreements WHERE credit=? AND visit<>?',cr.id,target),'Consulta não disponível');quote.credit=cr.value;quote.creditId=cr.id}
+  if(v&&!v.caseId&&b.credit){check(v.service==='completa','Consulta separada na cautelar');const cr=one("SELECT * FROM orders WHERE id=? AND user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL",b.credit,person.id,v.plate);check(cr&&!one('SELECT 1 FROM agreements WHERE credit=? AND visit<>?',cr.id,target),'Consulta não disponível');quote.credit=cr.value;quote.creditId=cr.id}
   if(v&&!v.caseId){check(quote.price>8000+quote.credit,'Valor incompatível com sinal e consulta');const previous=one('SELECT * FROM agreements WHERE visit=?',target);if(previous)check(previous.price===quote.price&&previous.deposit===8000&&previous.travel===quote.travel&&previous.credit===quote.creditId,'Valores diferentes da reserva anterior. Confira a cobrança existente.')}
   const create=(k,vars,q,sellerEmail=null)=>{
    check(!by(target,k),'Contrato já gerado para este registro')
@@ -120,14 +122,17 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
   const b=Buffer.concat(arr);check(b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes(Buffer.from('%%EOF')),'Envie o PDF original');return b
  }
  function download(r,b,name){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="'+name+'.pdf"','Content-Length':b.length,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; sandbox"});r.end(b)}
+ const digital=digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,live,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,emailRE,templates})
  async function handle({q,r,url,path,post,me,owner,google,send}){
   const auth=()=>check(me&&me.role!=='inspector','Entre na sua conta',401),admin=()=>check(owner,'Página não encontrada',404)
-  if(path==='/api/contracts/mine'&&!post){auth();return send(mine(me))}
+  if(path.startsWith('/api/contracts/digital/')){auth();return digital.handle({path,q,me,owner,post,send})}
+  if(path==='/api/contracts/mine'&&!post){auth();return send(owner?ownerRows():mine(me))}
   if(path==='/api/contracts/admin'&&!post){admin();return send(ownerRows())}
   if(path==='/api/contracts/document'){
    auth();const id=url.searchParams.get('id'),stage=url.searchParams.get('stage'),c=record(id),who=c&&role(c,me,owner)
    check(who,'Documento indisponível',404)
    if(!post){check(stage!=='validation'||owner,'Documento indisponível',404);const f=doc(id,stage);check(f,'Documento indisponível',404);return download(r,vault.fileRead(f.storage),'inspecar-'+c.kind+'-'+stage)}
+   check(!digital.has(id),'Assine diretamente na plataforma.',409)
    check(!c.verified&&((stage==='validation'&&owner&&next(c)===null)||next(c)===who&&stage===who),'Etapa indisponível',409)
    if(who==='seller')check(google,'Entre com Google para assinar',403)
    const bytes=await upload(q)
@@ -147,6 +152,7 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
    atomic(()=>{run('UPDATE contract_invites_v3 SET revoked=1 WHERE contract=? AND role=?',id,r);run('INSERT INTO contract_invites_v3(hash,contract,role,email,until) VALUES(?,?,?,?,?)',sha(raw),id,r,email,now()+LIMIT);event(id,me.id,'convite emitido',r)})
    return send({url:'/assinar#'+raw,role:r,expires:now()+LIMIT})
   }
+  check(!digital.has(id),'Documento digital protegido contra substituição.',409)
   if(path==='/api/contracts/verify'){
    check(!c.verified&&next(c)===null&&doc(id,'validation'),'Documentos pendentes ou já conferidos')
    check(b.signers===true&&b.integrity===true&&b.authority===true,'Confirme a validação das identidades, integridade e poderes de representação')
@@ -160,5 +166,5 @@ export function createContracts({db,one,all,run,check,txt,read,vault,prices,owne
   }
   check(false,'Página não encontrada',404)
  }
- return {handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
+ return {digitalTarget:digital.target,targets:digital.targets,extras:digital.extras,handle,claim,googleInvitation,ownerRows,mine,visitState,contractForVisit,by}
 }

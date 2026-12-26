@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
-const invite=location.hash.slice(1),selected=new URLSearchParams(location.search).get('id');let cfg,role,activeId
+const initial=new URLSearchParams(location.hash.slice(1)).get('novo'),invite=initial?'':location.hash.slice(1),selected=new URLSearchParams(location.search).get('id');let cfg,role,activeId
 const gov='https://assinador.iti.br/',names={original:'Documento original',buyer:'PDF assinado pelo comprador',company:'Contrato assinado pelas partes',seller:'Autorização assinada',validation:'Relatório de validação'}
 async function api(path,data){const r=await fetch(path,data===undefined?{cache:'no-store'}:{method:'POST',body:data instanceof File?data:JSON.stringify(data),cache:'no-store'});const j=await r.json();if(!r.ok)throw Error(j.error||'Não foi possível concluir.');return j}
 const message=t=>$('message').textContent=t
@@ -24,8 +24,108 @@ async function googleLogin(){const box=$('google-slot');if(!cfg.google){box.text
  observer=new ResizeObserver(render)
  observer.observe(box)
  }catch(e){message('Não foi possível iniciar o login: '+e.message)}}
-async function list(){const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
+async function list(){if(initial)return intake();const rows=await api('/api/contracts/mine');show(selected?rows.filter(c=>c.id===selected):rows)}
 function url(c,stage){return '/api/contracts/document?id='+encodeURIComponent(c.id)+'&stage='+encodeURIComponent(stage)}
-function show(rows){message('');$('content').innerHTML=(rows.length?rows.map(c=>{const last=c.documents.some(d=>d.stage==='company')?'company':c.documents.some(d=>d.stage==='seller')?'seller':c.documents.some(d=>d.stage==='buyer')?'buyer':'original';const signing=c.next===c.role;return '<section class="sig-card"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinaturas conferidas':signing?'Aguardando sua assinatura':'Aguardando demais assinaturas ou conferência')+'</span></div><p>'+(c.role==='seller'?'Você tem acesso apenas à autorização do vendedor, não ao laudo nem aos pagamentos do comprador.':'O contrato fica disponível na sua conta. O laudo só será liberado após a quitação integral e a confirmação da finalização da vistoria pelo avaliador.')+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Baixar original</a>'+(last!=='original'?'<a class="sig-action secondary" href="'+url(c,last)+'">Baixar '+esc(names[last])+'</a>':'')+'</div>'+(signing?'<div class="sig-warn"><strong>Como assinar</strong><p>Baixe o PDF original, entre no portal Gov.br com conta prata ou ouro, posicione sua assinatura no espaço indicado e salve o PDF assinado sem imprimir ou converter. Envie o arquivo abaixo.</p><a class="sig-action" href="'+gov+'" target="_blank" rel="noopener noreferrer">Assinar no Gov.br</a></div><form data-id="'+esc(c.id)+'" data-stage="'+esc(c.role)+'"><label>PDF assinado<input name="file" type="file" accept=".pdf,application/pdf" required></label><button class="sig-action">Enviar assinatura para conferência</button></form>':'')+'</section>'}).join(''):'<div class="sig-card"><p>Nenhum documento disponível nesta conta.</p></div>')+'<div class="sig-actions"><a class="sig-action secondary" href="/assinar">Ver todos os meus contratos</a></div>';document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;try{await api(url({id:f.dataset.id},f.dataset.stage),f.file.files[0]);const all=await api('/api/contracts/mine');show(all.filter(c=>c.id===f.dataset.id));message('PDF recebido. A INSPECAR conferirá a assinatura no ITI.')}catch(err){message(err.message);btn.disabled=false}})}
-$('sign-out').onclick=async()=>{await api('/api/out',{});location.href=invite?'/assinar#'+invite:'/assinar'}
+function show(rows){message('');$('content').innerHTML=(rows.length?rows.map(c=>{if(c.digital)return card(c);const last=c.documents.some(d=>d.stage==='company')?'company':c.documents.some(d=>d.stage==='seller')?'seller':c.documents.some(d=>d.stage==='buyer')?'buyer':'original';const signing=c.next===c.role;return '<section class="sig-card"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinaturas conferidas':signing?'Aguardando sua assinatura':'Aguardando demais assinaturas ou conferência')+'</span></div><p>'+(c.role==='seller'?'Você tem acesso apenas à autorização do vendedor, não ao laudo nem aos pagamentos do comprador.':'O contrato fica disponível na sua conta. O laudo só será liberado após a quitação integral e a confirmação da finalização da vistoria pelo avaliador.')+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Baixar original</a>'+(last!=='original'?'<a class="sig-action secondary" href="'+url(c,last)+'">Baixar '+esc(names[last])+'</a>':'')+'</div>'+(signing?'<div class="sig-warn"><strong>Como assinar</strong><p>Baixe o PDF original, entre no portal Gov.br com conta prata ou ouro, posicione sua assinatura no espaço indicado e salve o PDF assinado sem imprimir ou converter. Envie o arquivo abaixo.</p><a class="sig-action" href="'+gov+'" target="_blank" rel="noopener noreferrer">Assinar no Gov.br</a></div><form data-id="'+esc(c.id)+'" data-stage="'+esc(c.role)+'"><label>PDF assinado<input name="file" type="file" accept=".pdf,application/pdf" required></label><button class="sig-action">Enviar assinatura para conferência</button></form>':'')+'</section>'}).join(''):'<div class="sig-card"><p>Nenhum documento disponível nesta conta.</p></div>')+'<div class="sig-actions"><a class="sig-action secondary" href="/assinar">Ver todos os meus contratos</a></div>';wire(rows);document.querySelectorAll('form[data-id]').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const btn=f.querySelector('button');btn.disabled=true;try{await api(url({id:f.dataset.id},f.dataset.stage),f.file.files[0]);const all=await api('/api/contracts/mine');show(all.filter(c=>c.id===f.dataset.id));message('PDF recebido. A INSPECAR conferirá a assinatura no ITI.')}catch(err){message(err.message);btn.disabled=false}})}
+$('sign-out').onclick=async()=>{await api('/api/out',{});location.href=initial?'/assinar#novo='+initial:invite?'/assinar#'+invite:'/assinar'}
+
+
+const money=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+const digital=(action,data)=>api('/api/contracts/digital/'+action,data)
+const field=(key,title,type='text',value='',attrs='')=>'<label>'+title+'<input name="'+key+'" type="'+type+'" required value="'+esc(value)+'" '+attrs+'></label>'
+const titles={busca:'CarHunter',visita:'Vistoria do CarHunter',completa:'Vistoria mecânica completa',cautelar:'Vistoria cautelar'}
+const action=(id,title)=>'<button type="button" class="sig-action" id="'+id+'">'+title+'</button>'
+function bind(node,fn){
+ node.onclick=async e=>{
+  e.preventDefault()
+  node.disabled=true
+  try{message('');await fn()}catch(error){message(error.message);$('message').scrollIntoView({block:'center'})}finally{node.disabled=false}
+ }
+}
+function submitForm(f,fn){
+ f.onsubmit=async e=>{
+  e.preventDefault()
+  const btn=f.querySelector('button[type=submit]')
+  btn.disabled=true
+  try{message('');await fn(Object.fromEntries(new FormData(f)))}catch(error){message(error.message);$('message').scrollIntoView({block:'center'})}finally{btn.disabled=false}
+ }
+}
+const orderView=o=>'<div class="sig-warn">'+(o.cardUrl?'<a class="sig-action" href="'+esc(o.cardUrl)+'">Abrir Mercado Pago · '+money(o.cardTotal)+'</a>':o.pix&&cfg.live?'<label>Pix Copia e Cola<textarea readonly>'+esc(o.pix)+'</textarea></label><button class="sig-action secondary" type="button" data-copy>Copiar Pix</button>':'<p>'+esc(o.status)+'</p>')+' <button class="sig-action" type="button" data-check="'+esc(o.id)+'">'+(cfg.live?'Verificar pagamento':'Simular pagamento em teste')+'</button></div>'
+function bindOrders(box,after){
+ box.querySelectorAll('[data-copy]').forEach(button=>bind(button,async()=>{
+  const area=button.parentNode.querySelector('textarea');area.select()
+  await navigator.clipboard.writeText(area.value);button.textContent='Pix copiado'
+ }))
+ box.querySelectorAll('[data-check]').forEach(button=>bind(button,async()=>{
+  const o=await api('/api/check',{id:button.dataset.check,simulate:!cfg.live})
+  await after(o);message(o.paid?'Pagamento recebido.':'Status do pedido · '+o.status)
+ }))
+}
+async function intake(){
+ const o=await digital('open',{token:initial})
+ if(o.id){location.replace('/assinar?id='+o.id);return}
+ const main=o.kind==='busca',child=o.kind==='visita',mech=o.kind==='completa'
+ const car=field('plate','Placa','text','','maxlength="9"')+field('vehicle','Marca, modelo, versão e ano')+'<label>Combustível<select required name="fuel"><option value="">Selecione</option>'+o.fuels.map(f=>'<option>'+esc(f)+'</option>').join('')+'</select></label>'+field('place','Endereço da vistoria')+(child?'':'<label>Anúncio opcional<input type="url" name="link" placeholder="https://"></label>')
+ const seller=field('sellerName','Nome ou loja')+field('sellerPhone','Telefone com DDD','tel')+field('sellerEmail','E-mail Google do vendedor','email')
+ $('content').innerHTML='<section class="sig-card"><div class="sig-row"><h2>'+titles[o.kind]+'</h2><strong>'+(child?'Incluída no pacote':money(o.price))+'</strong></div><p>'+(main?'Pagamento integral antecipado. O deslocamento será informado a cada vistoria.':o.day.split('-').reverse().join('/')+' · '+(child?'Deslocamento de '+money(o.travel):'Reserva de '+money(8000+o.travel)+' (sinal de R$ 80,00 e deslocamento de '+money(o.travel)+').'))+'</p><form id="intake"><h3>Seus dados</h3><div class="sig-grid">'+field('name','Nome completo','text',cfg.me.name)+field('cpf','CPF','text','','inputmode="numeric"')+field('phone','Telefone com DDD','tel')+field('email','E-mail da conta Google','email',cfg.me.email,'readonly')+'</div>'+(main?'<h3>O que você procura?</h3><div class="sig-grid">'+field('wish','Modelos, anos e preferências')+field('budget','Orçamento em reais','number','','min="1" step="0.01"')+'</div>':'<h3>Veículo</h3><div class="sig-grid">'+car+'</div><p id="scope" aria-live="polite"></p><h3>Vendedor</h3><p>A quilometragem será informada pelo vendedor ao assinar a autorização.</p><div class="sig-grid">'+seller+'</div>')+
+ (main||child?'':'<section class="sig-warn"><h2>Consulta de placa · '+money(o.lookup)+'</h2><p>'+(mech?'Se consultar agora, descontamos o valor no saldo desta vistoria. Se preferir seguir sem consultar, faremos a consulta sem custo adicional.':'Na cautelar, a consulta é opcional e paga à parte. O valor não será descontado.')+'</p><div id="lookup"></div></section>')+
+ '<p>O laudo só será liberado após o pagamento integral e a confirmação de conclusão pelo avaliador.</p><button type="submit" class="sig-action">'+(child?'Confirmar veículo e deslocamento':'Revisar contrato')+'</button></form></section>'
+ const f=$('intake'),el=f.elements
+ if(!main&&o.kind!=='cautelar')el.fuel.onchange=()=>{
+  const v=el.fuel.value
+  $('scope').textContent=!v?'':/diesel/i.test(v)?'No diesel, a endoscopia é feita somente pela abertura da tampa de óleo do motor. Não examinamos a câmara de combustão.':v==='Elétrico'?'Endoscopia não se aplica ao elétrico.':'Endoscopia da câmara de combustão incluída quando autorizada e tecnicamente segura.'
+ }
+ if($('lookup')){
+  const box=$('lookup')
+  function queryResult(order){
+   if(order.result){
+    box.innerHTML='<h3>Resultado · '+esc(order.plate)+'</h3>'+Object.entries(JSON.parse(order.result)).map(([key,val])=>'<p><b>'+esc(key)+'</b> '+esc(val)+'</p>').join('')+'<p>O resultado também fica na sua conta.</p>'
+    return
+   }
+   box.innerHTML='<p>Consulta de '+esc(order.plate)+' · '+esc(order.status)+'</p>'+(order.status==='revisão'?'Pagamento recebido. Fale com o suporte.':orderView(order))
+   bindOrders(box,queryResult)
+  }
+  function reset(){
+   box.innerHTML=cfg.catalog?'Pagamentos indisponíveis no momento.':action('query','Consultar placa agora')
+   if($('query'))bind($('query'),async()=>{
+    if(!el.plate.value.trim()){el.plate.focus();throw Error('Informe a placa do veículo.')}
+    const p=el.plate.value
+    const order=await api('/api/buy',{id:'placa',plate:p,expected:o.lookup})
+    if(p===el.plate.value)queryResult(order)
+   })
+  }
+  reset();el.plate.oninput=reset
+  el.plate.onchange=async()=>{
+   const p=el.plate.value
+   if(!mech||!p)return
+   try{const x=await digital('estimate',{token:initial,plate:p});if(x.credit&&p===el.plate.value)box.textContent='Consulta já paga. Crédito de '+money(x.credit)+' no saldo.'}catch{}
+  }
+ }
+ submitForm(f,async data=>{
+  if(main)data.budget=Math.round(Number(data.budget)*100)
+  const result=await digital('generate',{...data,token:initial})
+  location.replace('/assinar?id='+encodeURIComponent(result.id))
+ })
+}
+function card(c){
+ const last=c.documents.filter(x=>!['validation','original'].includes(x.stage)).at(-1)
+ const signing=c.next===c.role
+ const seller=c.role==='seller'
+ const form=signing?'<form data-sign="'+c.id+'"><div class="sig-grid">'+field('name','Nome completo de quem assina','text',c.customer||'',c.customer?'readonly':'')+field('cpf','CPF de quem assina')+(seller?field('document','CPF ou CNPJ do vendedor')+field('km','Quilometragem exibida','number','','min="0" step="1"'):'')+'</div>'+(c.plugs?'<label class="sig-check"><input type="checkbox" name="plugs">Autorizo a retirada das velas para endoscopia, somente se houver condições técnicas seguras.</label>':'')+'<label class="sig-check"><input type="checkbox" name="accept" required>'+esc(c.consent)+'</label><p><a href="/politica-de-privacidade.html" target="_blank" rel="noopener noreferrer">Política de Privacidade</a></p><button type="submit" class="sig-action">Assinar eletronicamente</button></form>':''
+ const bills=c.dues.map(x=>'<div class="sig-warn"><h3>'+esc(x.label)+' · '+money(x.value)+'</h3>'+(cfg.catalog?'Pagamentos indisponíveis. Fale com a INSPECAR.':x.order?orderView(x.order):'<div class="sig-actions"><button class="sig-action" data-pay="pix" data-ref="'+x.ref+'">Pagar com Pix</button>'+(x.card?'<button class="sig-action secondary" data-pay="card" data-ref="'+x.ref+'">Cartão · '+money(x.card)+' em até 12x</button></div><p>Taxa incluída de '+money(x.card-x.value)+'. Confira os juros das parcelas no Mercado Pago antes de confirmar.</p>':'</div>'))+'</div>').join('')
+ return '<section class="sig-card" data-contract="'+c.id+'"><div class="sig-row"><h2>'+esc(c.title)+'</h2><span class="sig-status">'+(c.verified?'Assinado':signing?'Sua assinatura':'Aguardando '+(c.next==='company'?'a INSPECAR':'o cliente'))+'</span></div>'+(c.role==='buyer'?'<p>O laudo só será liberado após a quitação integral e a confirmação de conclusão pelo avaliador.</p>':'')+bills+'<details '+(signing?'open':'')+'><summary>Ler documento</summary><div class="sig-body">'+esc(c.body)+'</div></details><p class="sig-small">SHA-256 · '+esc(c.hash)+'</p><div class="sig-actions"><a class="sig-action secondary" href="'+url(c,'original')+'">Original em PDF</a>'+(last?'<a class="sig-action secondary" href="'+url(c,last.stage)+'">Cópia assinada</a>':'')+'</div>'+form+(c.verified?'':'<a class="sig-action secondary" href="/assinar?id='+c.id+'">Atualizar situação</a>')+'</section>'
+}
+function wire(rows){
+ document.querySelectorAll('[data-contract]').forEach(box=>{
+  const c=rows.find(x=>x.id===box.dataset.contract)
+  const reload=()=>location.replace('/assinar?id='+c.id)
+  const f=box.querySelector('[data-sign]')
+  if(f)submitForm(f,async b=>{await digital('sign',{...b,accept:b.accept==='on',hash:c.hash,id:c.id});reload()})
+  box.querySelectorAll('[data-pay]').forEach(btn=>bind(btn,async()=>{
+   const x=c.dues.find(x=>x.ref===btn.dataset.ref)
+   await digital('pay',{id:c.id,kind:x.kind,method:btn.dataset.pay,ref:x.ref,value:x.value,total:x.card});reload()
+  }))
+  bindOrders(box,async o=>{if(o.paid||o.status==='expirada'||o.pix)reload()})
+ })
+}
 load().catch(e=>message(e.message))

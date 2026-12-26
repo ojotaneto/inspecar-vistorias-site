@@ -36,7 +36,7 @@ function render(){
  let html='<div class="report-actions">'+btn('Voltar aos laudos','visit','')+(data.owner?'<a class="minor" href="/admin">Painel de vistorias e pagamentos</a>':'')+'</div>'+panel(esc(v.plate)+' · '+esc(labels[v.service]||v.service),'<p>'+esc(v.day)+' '+esc(v.client||'')+' · <b>'+status(v)+'</b></p>')
  if(data.owner&&v.status==='Agendada'&&!v.report){
   html+=panel('Responsável pela vistoria',form('assign',v.id,select('email','Avaliador',[['owner','Proprietário'],...data.staff.filter(s=>s.active).map(s=>[s.email,s.name+' · '+s.email])],v.assignee||'owner'),'Salvar atribuição'))
-  if(!v.contract)html+=panel('Contratos padronizados','<p>Gere o contrato específico do serviço e a autorização do vendedor. Os documentos são assinados pelo Gov.br e conferidos pela INSPECAR.</p><a class="cta" href="/contratos-admin?target='+encodeURIComponent(v.id)+'">'+(v.newContracts?.exists?'Acompanhar documentos':'Gerar documentos')+'</a>')
+  if(!v.contract)html+=panel('Contratos padronizados','<p>Gere o contrato específico do serviço e a autorização do vendedor. Nos novos links, as assinaturas são feitas no site. Para iniciar, confira as assinaturas e o pagamento da reserva ou do pacote e deslocamento.</p><a class="cta" href="/contratos-admin?target='+encodeURIComponent(v.id)+'">'+(v.newContracts?.exists?'Acompanhar documentos':'Gerar documentos')+'</a>')
  }
  if(data.owner&&v.newContracts?.exists&&!v.contract&&v.report)html+=panel('Contratos padronizados','<a class="minor" href="/contratos-admin?target='+encodeURIComponent(v.id)+'">Ver documentos e assinaturas</a>');
  if(data.owner&&v.contract){

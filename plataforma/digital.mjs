@@ -1,0 +1,198 @@
+const fuels=['Flex','Gasolina','Diesel','Híbrido flex','Híbrido gasolina','Híbrido diesel','Elétrico']
+const consent='Li o documento e concordo com os termos. Assino eletronicamente pela minha conta Google e aceito o registro dos dados de identificação, data, hora, IP, navegador e resumo digital do documento como evidências.'
+const digits=x=>String(x??'').replace(/[. /()-]/g,'')
+function cpf(x){
+ const s=digits(x)
+ if(!/^\d{11}$/.test(s)||/^(\d)\1+$/.test(s))return false
+ for(let n=9;n<=10;n++){
+  const sum=[...s.slice(0,n)].reduce((a,c,i)=>a+Number(c)*(n+1-i),0)
+  if((sum*10%11)%10!==Number(s[n]))return false
+ }
+ return true
+}
+function scope(fuel){
+ if(fuel==='Elétrico')return 'Veículo elétrico. Endoscopia do motor a combustão não se aplica.'
+ if(/diesel/i.test(fuel))return 'Diesel. Endoscopia apenas pela abertura da tampa de óleo do motor, sem acesso à câmara de combustão.'
+ return 'Endoscopia da câmara de combustão incluída quando autorizada e tecnicamente segura. Se houver risco na retirada das velas, registraremos o impedimento.'
+}
+export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,emailRE}){
+ db.exec(`
+ CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,hash TEXT UNIQUE,email TEXT,expires INTEGER,offer TEXT,done INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS digital_docs(id TEXT PRIMARY KEY REFERENCES contracts_v3(id),body TEXT,meta TEXT);
+ CREATE TABLE IF NOT EXISTS digital_evidence(contract TEXT REFERENCES digital_docs(id),stage TEXT,info TEXT,PRIMARY KEY(contract,stage));`)
+ const get=id=>one('SELECT * FROM digital_docs WHERE id=?',id)
+ const has=id=>!!id&&!!get(id)
+ const target=id=>typeof id==='string'&&!!one('SELECT 1 FROM intake WHERE id=?',id)
+ const targets=()=>all('SELECT id FROM intake WHERE done=1').map(x=>x.id)
+ const paid=(ref,kind,user,value)=>!!one('SELECT 1 FROM orders WHERE ref=? AND kind=? AND user=? AND value=? AND paid IS NOT NULL',ref,kind,user,value)
+ const mainOK=c=>c?.verified&&paid(c.target,'busca',c.buyer,JSON.parse(c.quote).price)
+ function ready(v,a,s){
+  if(!has(a?.id))return true
+  if(!has(s?.id))return false
+  const travel=JSON.parse(s.quote).travel
+  return v.caseId?mainOK(a)&&(!travel||paid(v.id,'deslocamento',v.user,travel)):paid(v.id,'sinal',v.user,8000+travel)
+ }
+ function extras(v){
+  if(v.service!=='completa')return []
+  const s=by(v.id,'vendedor'),d=s&&get(s.id)
+  if(!d)return []
+  const {fuel}=JSON.parse(d.meta)
+  if(fuel==='Elétrico')return []
+  const auth=JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='seller'",s.id)?.info||'{}')
+  if(auth.plugs==='Não autorizada')return ['Endoscopia | Câmara de combustão sem autorização para remover velas. Registrar impedimento']
+  return [/diesel/i.test(fuel)?'Endoscopia | Apenas pela tampa de óleo do motor. Não acessar a câmara de combustão':'Endoscopia | Câmara de combustão se autorizada e segura. Registrar impedimento se houver risco']
+ }
+ function dues(c){
+  if(c.kind==='vendedor'||!c.verified)return []
+  const q=JSON.parse(c.quote),id=c.target,u=c.buyer
+  const bill=(ref,kind,label,value)=>({ref,kind,label,value,card:mp.total(value),order:one("SELECT o.id,o.pix,o.status,c.url AS cardUrl,c.total AS cardTotal FROM orders o LEFT JOIN card_orders c ON c.id=o.id WHERE ref=? AND user=? AND kind=? AND status IN ('gerando','pendente','verificar')",ref,u,kind)})
+  if(c.kind==='busca'){
+   if(!mainOK(c))return [bill(id,'busca','CarHunter integral',q.price)]
+   return all('SELECT id,plate FROM visits WHERE caseId=? AND user=?',id,u).flatMap(v=>{
+    const s=by(v.id,'vendedor'),value=s&&JSON.parse(s.quote).travel
+    return value&&!paid(v.id,'deslocamento',u,value)?[bill(v.id,'deslocamento','Deslocamento · '+v.plate,value)]:[]
+   })
+  }
+  if(!paid(id,'sinal',u,8000+q.travel))return [bill(id,'sinal','Sinal de R$ 80,00 + deslocamento de '+br(q.travel),8000+q.travel)]
+  const value=q.price-8000-q.credit
+  return one("SELECT 1 FROM visits v JOIN structured_reports r ON r.visit=v.id WHERE v.id=? AND v.status='Realizada' AND r.status='finished' AND r.finished IS NOT NULL",id)&&!paid(id,'saldo',u,value)?[bill(id,'saldo','Saldo da vistoria',value)]:[]
+ }
+ function details(c,me,owner){
+  const d=get(c.id)
+  if(!d)return {}
+  const who=role(c,me,owner)
+  if(!who)return {}
+  const m=JSON.parse(d.meta)
+  const plugs=who==='seller'&&/flex|gasolina/i.test(m.fuel)&&one("SELECT id FROM visits WHERE id=? AND service='completa'",c.target)
+  return {digital:true,plugs:!!plugs,body:d.body,hash:doc(c.id,'original').sha,consent,customer:who==='buyer'?m.name:undefined,
+   dues:who==='buyer'?dues(c):[],...(owner?{contact:m.contact,km:JSON.parse(one("SELECT info FROM digital_evidence WHERE contract=? AND stage='seller'",c.id)?.info||'{}').km}:{})}
+ }
+ function activeCase(id){
+  const c=by(txt(id),'busca')
+  check(c&&has(c.id)&&mainOK(c)&&one("SELECT 1 FROM cases WHERE id=? AND step NOT IN ('Entregue','Cancelada')",id),'Selecione um CarHunter digital ativo, assinado e pago.')
+  return c
+ }
+ const clean=(str,n=150)=>{const s=txt(str,n);check(!/[\x00-\x1f\[\]]/.test(s),'Remova quebras de linha ou colchetes.');return s}
+ function create(b){
+  const kind=b.kind,p=prices()
+  check(['busca','visita','cautelar','completa'].includes(kind),'Serviço inválido')
+  const parent=kind==='visita'?activeCase(b.caseId):null
+  const email=parent?one('SELECT email FROM users WHERE id=?',parent.buyer).email:clean(b.email,200).toLowerCase()
+  check(emailRE.test(email)&&email!==ownerEmail,'Informe a conta Google do cliente')
+  const day=kind==='busca'?'':clean(b.day,10)
+  if(day)check(/^\d{4}-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().startsWith(day),'Data inválida')
+  const price=parent?0:amount(p[kind],'serviço')
+  check(parent||price>(kind==='busca'?0:8000),'Confira o preço no painel')
+  const offer={kind,price,mechanical:p.completa,caseId:parent?.target||'',day,travel:kind==='busca'?0:amount(b.travel,'deslocamento')}
+  const raw=token(),id=uid()
+  run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
+  return {id,url:'/assinar#novo='+raw,...offer}
+ }
+ const credit=(u,p)=>one("SELECT id,value FROM orders WHERE user=? AND plate=? AND kind='placa' AND status='concluída' AND paid IS NOT NULL AND NOT EXISTS(SELECT 1 FROM agreements WHERE credit=orders.id) ORDER BY paid DESC LIMIT 1",u,p)
+ function generate(l,o,b,me){
+  const t=l.id,k=o.kind,child=k==='visita',day=o.day.split('-').reverse().join('/')
+  const date=new Date().toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),local=date+', Jaboatão dos Guararapes - PE'
+  const name=clean(b.name),phone=digits(b.phone),idn=digits(b.cpf)
+  check(cpf(idn)&&/^\d{10,11}$/.test(phone)&&b.email===me.email,'Confira o CPF, o telefone com DDD e o e-mail Google.')
+  const vars={'nome completo':name,'nome':name,CPF:idn,'telefone/e-mail':phone+' / '+me.email,'fundador ou representante autorizado':'Representante identificado no registro de assinatura','data da contratação':date,'data e local':local}
+  const quote={price:o.price,mechanical:o.mechanical,travel:o.travel,credit:0,creditId:null}
+  function issue(kind,fields,meta,email=null,extra=''){
+   const id=uid(),body=approvedTemplate(kind,{...fields,'número do contrato':id,'código':id},quote)+extra+'\n\nAssinatura eletrônica na plataforma INSPECAR. '+consent
+   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,email,now(),JSON.stringify(quote))
+   run('INSERT INTO digital_docs VALUES(?,?,?)',id,body,JSON.stringify(meta))
+   storeFile(id,'original',signaturePdf(labels[kind],body,[],id),me.id)
+   event(id,me.id,'Gerado pelo link de contratação')
+   return id
+  }
+  return atomic(()=>{
+   check(run('UPDATE intake SET done=1 WHERE id=? AND done=0',t).changes,'Link já utilizado',409)
+   const customer={name,cpf:idn,contact:phone}
+   if(k==='busca'){
+    const wish=clean(b.wish,800),budget=amount(b.budget,'orçamento')
+    check(budget>0,'Informe o orçamento')
+    run('INSERT INTO cases VALUES(?,?,?,?,?,?,?)',t,me.id,wish,budget,'Em busca','Aguardando assinatura e pagamento',now())
+    return {id:issue(k,{...vars,'modelos, versões, anos, faixa de preço, quilometragem e demais preferências acordadas':wish+' | Orçamento '+br(budget)},customer)}
+   }
+   const parent=child?activeCase(o.caseId):null
+   if(parent)check(parent.buyer===me.id,'Conta diferente da busca',403)
+   const p=plate(b.plate),vehicle=clean(b.vehicle),place=clean(b.place,220),fuel=b.fuel
+   check(fuels.includes(fuel),'Informe o combustível')
+   const email=clean(b.sellerEmail,200).toLowerCase(),seller=clean(b.sellerName),contact=digits(b.sellerPhone)
+   check(/^\d{10,11}$/.test(contact)&&emailRE.test(email)&&![me.email,ownerEmail].includes(email),'Confira o telefone e o e-mail Google do vendedor.')
+   const link=!child&&b.link?clean(b.link,1500):''
+   if(link)check(/^https?:\/\/[^\s]+$/i.test(link)&&!link.slice(8).includes('://')&&URL.canParse(link),'Informe um único link de anúncio.')
+   const service=child?'completa':k,km='conforme autorização do vendedor',info='\n\nMotorização — '+fuel+'. '+(service==='completa'?scope(fuel):'')
+   if(k==='completa'){
+    const cr=credit(me.id,p)
+    if(cr){quote.credit=cr.value;quote.creditId=cr.id}
+    check(o.price>8000+quote.credit,'Crédito incompatível com o preço do serviço.')
+    check(cr||!one("SELECT 1 FROM orders WHERE user=? AND plate=? AND kind='placa' AND status IN ('gerando','pendente','verificar','consultando','revisão')",me.id,p),'Há uma consulta pendente. Confira o pagamento ou aguarde a expiração para evitar cobrança em duplicidade.',409)
+   }
+   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada',?,NULL)",t,me.id,p,service,o.day,[vehicle,fuel,place,seller,contact,link].filter(Boolean).join(' · '),o.caseId)
+   prepare(t)
+   const id=parent?.id||issue(k,{...vars,'marca, modelo, versão e ano':vehicle,placa:p,km,'nome e contato':seller+' · '+contact,'endereço e data':place+' · '+day},customer,null,info)
+   if(!child)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',t,quote.creditId,o.price,8000,o.travel,id,now())
+   const declaration='conforme declaração eletrônica do vendedor'
+   issue('vendedor',{'marca, modelo, versão, ano':vehicle,placa:p,km,'nome ou razão social':seller,'identificação':declaration,'nome e CPF':declaration,nome:name,'local, data e hora':place+' · '+day,'cautelar, mecânica completa ou CarHunter':child?'CarHunter':labels[k],'data e local':local,'nome e identificação':declaration},{fuel,contact},email,info)
+   return {id}
+  })
+ }
+ function sign(c,b,me,owner,q){
+  const who=role(c,me,owner),d=get(c.id),m=JSON.parse(d.meta)
+  check(who&&next(c)===who,'Assinatura indisponível',409)
+  const name=clean(b.name),idn=digits(b.cpf),original=doc(c.id,'original')
+  check(cpf(idn)&&(who!=='buyer'||m.cpf===idn&&m.name===name),'Confira nome e CPF do signatário.')
+  check(b.accept===true&&b.hash===original.sha&&sha(vault.fileRead(original.storage))===b.hash,'Confira o documento e aceite os termos.',409)
+  const seller={}
+  if(who==='seller'){
+   seller.km=clean(b.km,8);seller.document=digits(b.document)
+   if(/flex|gasolina/i.test(m.fuel)&&one("SELECT id FROM visits WHERE id=? AND service='completa'",c.target))seller.plugs=b.plugs==='on'?'Autorizada se tecnicamente segura':'Não autorizada'
+   check(/^\d+$/.test(seller.km)&&(cpf(seller.document)||/^\d{14}$/.test(seller.document)),'Confira a quilometragem e o CPF/CNPJ do vendedor.')
+  }
+  const prev=doc(c.id,who==='company'?'buyer':'original')
+  check(sha(vault.fileRead(prev.storage))===prev.sha,'Divergência na assinatura anterior',409)
+  const info={contract:c.id,stage:who,name,cpf:idn,...seller,email:me.email,user:me.id,google:one('SELECT sub FROM google_accounts WHERE user=?',me.id).sub,at:new Date().toISOString(),ip:String(process.env.PUBLIC_ORIGIN?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress).slice(0,64),agent:String(q.headers['user-agent']||'').slice(0,500),original:b.hash,previous:prev.sha,consent}
+  atomic(()=>{
+   run('INSERT INTO digital_evidence VALUES(?,?,?)',c.id,who,JSON.stringify(info))
+   const list=all('SELECT info FROM digital_evidence WHERE contract=? ORDER BY rowid',c.id).map(x=>JSON.parse(x.info))
+   const proof=list.map(x=>[({company:'INSPECAR',seller:'Vendedor',buyer:'Cliente'})[x.stage]+' · '+x.name+' · CPF '+x.cpf,x.email+' · '+x.at,x.km?'Vendedor '+x.document+' · '+x.km+' km':'',x.plugs?'Remoção de velas para endoscopia · '+x.plugs:'','SHA-256 do registro '+sha(JSON.stringify(x))].filter(Boolean).join('\n')).join('\n\n')
+   const hash=storeFile(c.id,who,signaturePdf(labels[c.kind],d.body+'\n\nAssinaturas eletrônicas\nOriginal SHA-256 '+b.hash+'\n'+proof,[],c.id),me.id)
+   event(c.id,me.id,'Assinatura eletrônica '+who,hash)
+   if(who!=='buyer'){
+    const report=storeFile(c.id,'validation',signaturePdf('Evidências de assinatura','PDF final SHA-256 '+hash+'\n'+list.map(x=>JSON.stringify(x,null,2)).join('\n'),[],c.id),me.id)
+    run('UPDATE contracts_v3 SET verified=?,verified_by=?,proof=? WHERE id=?',now(),me.id,report,c.id)
+   }
+  })
+ }
+ async function handle({path,q,me,owner,post,send}){
+  check(post,'Operação inválida',405)
+  limit('digital'+me.id,90,60000)
+  const b=await read(q),action=path.split('/').pop()
+  if(['create','links','cancel'].includes(action)){
+   check(owner,'Página não encontrada',404)
+   if(action==='create')return send(create(b))
+   if(action==='cancel')run('UPDATE intake SET expires=0 WHERE id=? AND done=0',txt(b.id))
+   return send(all('SELECT id,email,offer,expires FROM intake WHERE expires>? AND done=0',now()).map(x=>({...x,...JSON.parse(x.offer)})))
+  }
+  if(['open','generate','estimate'].includes(action)){
+   const l=one('SELECT * FROM intake WHERE hash=? AND expires>?',sha(txt(b.token,60)),now())
+   check(me.role==='client'&&l&&l.email===me.email,'Link indisponível. Confira o prazo e a conta Google.',403)
+   const o=JSON.parse(l.offer)
+   if(l.done){check(action==='open','Link já usado',409);return send({id:by(o.caseId||l.id,o.caseId?'busca':o.kind).id})}
+   if(action==='open')return send({...o,fuels,lookup:prices().placa})
+   if(action==='estimate')return send({credit:o.kind==='completa'?credit(me.id,plate(b.plate))?.value||0:0})
+   return send(generate(l,o,b,me))
+  }
+  const c=record(txt(b.id))
+  check(c&&has(c.id)&&role(c,me,owner),'Contrato indisponível',404)
+  if(action==='sign'){sign(c,b,me,owner,q);return send({ok:true})}
+  check(action==='pay'&&role(c,me,owner)==='buyer','Operação indisponível',403)
+  check(!catalog,'Pagamentos indisponíveis no modo catálogo.',503)
+  const bill=dues(c).find(x=>x.ref===b.ref&&x.kind===b.kind)
+  check(bill&&bill.value===b.value,'Cobrança indisponível ou já paga',409)
+  check(b.method==='pix'||b.method==='card'&&mp.enabled&&b.total===bill.card,'Forma de pagamento indisponível',409)
+  const order=await charge(me.id,bill.kind,bill.label,bill.value,'',bill.ref,b.method==='card'?bill.card:null)
+  return send({id:order.id})
+ }
+ return {details,handle,has,target,targets,ready,extras}
+}

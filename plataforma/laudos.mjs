@@ -124,7 +124,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  }
  if(path==='/api/laudos/start'){
   check(v.status==='Agendada'&&!current&&ready(id),'A vistoria só começa após conferência do contrato e dos documentos');const t=template(v.service);check(t?.approved,'O proprietário precisa aprovar o checklist')
-  const checklist=getCheck(t)
+  const checklist=[...new Set([...getCheck(t),...contracts.extras(v)])]
   atomic(()=>{run('INSERT INTO structured_reports(visit,author,template_version,checklist,answers,vehicle,km,conclusion,notes,video,status,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,actor,t.version,JSON.stringify(checklist),'{}','','','','','','open',Date.now());audit(id,actor,'laudo iniciado','Checklist v'+t.version)});return send({})
  }
  if(path==='/api/laudos/save'||path==='/api/laudos/finish'){

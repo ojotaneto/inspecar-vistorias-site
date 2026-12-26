@@ -1,3 +1,4 @@
+import {mercado} from './mercado.mjs'
 import {identity} from './google.mjs'
 import {createLaudos} from './laudos.mjs'
 import http from 'node:http'
@@ -53,7 +54,9 @@ const prices=()=>Object.fromEntries(all('SELECT id,price FROM items').map(i=>[i.
 function bodyError(){check(false,'Requisição inválida')}
 async function read(q,max=65536){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>max)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
 function limit(k,n,t){let a=(limits.get(k)||[]).filter(i=>i>Date.now()-t);check(a.length<n,'Aguarde antes de tentar novamente.',429);limits.set(k,[...a,Date.now()])}
-const contracts=createContracts({db,run,one,all,check,txt,read,prices,ownerEmail,vault})
+const mp=mercado(env,base,live)
+db.exec("CREATE TABLE IF NOT EXISTS card_orders(id TEXT PRIMARY KEY REFERENCES orders(id),total INTEGER NOT NULL,url TEXT,payment TEXT UNIQUE)")
+const contracts=createContracts({charge,mp,catalog,live,plate,limit,prepare:id=>laudos.prepare(id),db,run,one,all,check,txt,read,prices,ownerEmail,vault})
 const laudos=createLaudos({db,run,one,all,check,txt,folder,read:q=>read(q,1024*1024),ownerEmail,vault,contracts})
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
 const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
@@ -64,12 +67,22 @@ async function woovi(path='',payload){
  const data=await r.json();return data.charge
 }
 function verify(c,o){return c&&c.correlationID===o.id&&Number.isSafeInteger(c.value)&&c.value===o.value}
-async function charge(user,kind,label,value,plate='',ref=''){
+async function charge(user,kind,label,value,plate='',ref='',cardTotal=null){
  check(money(value)>0,'Valor deve ser positivo')
  const old=one("SELECT * FROM orders WHERE user=? AND kind=? AND plate=? AND ref=? AND status IN ('gerando','pendente','verificar')",user,kind,plate,ref)
  if(old)return old
+ if(cardTotal!==null)check(mp.enabled&&mp.total(value)===cardTotal,'Total do cartão inválido')
  const o={id:uid(),value}
  run("INSERT INTO orders VALUES(?,?,?,?,?,?,'gerando',?,NULL,NULL,NULL,?)",o.id,user,kind,label,value,plate,Date.now(),ref)
+ if(cardTotal!==null){
+  run('INSERT INTO card_orders(id,total) VALUES(?,?)',o.id,cardTotal)
+  try{
+   const link=await mp.checkout(o.id,label,cardTotal)
+   run('UPDATE card_orders SET url=? WHERE id=?',link,o.id)
+   run("UPDATE orders SET status='pendente' WHERE id=?",o.id)
+  }catch{run("UPDATE orders SET status='verificar' WHERE id=?",o.id)}
+  return getOrder(o.id)
+ }
  try{
  const c=live?await woovi('',{value,correlationID:o.id,comment:label.slice(0,100)}):{value,correlationID:o.id,brCode:'DEMONSTRAÇÃO • sem pagamento real'}
  check(verify(c,o)&&c.brCode,'Resposta da Woovi não confirmada')
@@ -91,10 +104,34 @@ function summarize(raw){
  }}
  walk(raw);return out
 }
+db.exec('CREATE TABLE IF NOT EXISTS included_queries(visit TEXT PRIMARY KEY REFERENCES visits(id),id TEXT UNIQUE,status TEXT,result TEXT)')
+run("UPDATE included_queries SET status='revisão' WHERE status='consultando'")
+async function includedQuery(id){
+ const v=one("SELECT * FROM visits WHERE id=? AND service='completa'",id)
+ check(v&&contracts.digitalTarget(id)&&contracts.visitState(v).ready,'Aguarde as assinaturas e o pagamento inicial.',409)
+ const previous=one('SELECT o.status,o.result FROM agreements a JOIN orders o ON o.id=a.credit WHERE a.visit=?',id)
+ if(previous)return previous
+ const saved=one('SELECT status,result FROM included_queries WHERE visit=?',id)
+ if(saved)return saved
+ check(!catalog,'Consulta indisponível em modo catálogo',503)
+ const key=uid()
+ run("INSERT INTO included_queries VALUES(?,?,'consultando',NULL)",id,key)
+ try{
+  const result=live?summarize(await upstreamQuery({plate:v.plate,token:env.INSPEC_API_TOKEN,key,timeout:120000,endpoint:3233})):{Ambiente:'Consulta de teste sem custo'}
+  check(Object.keys(result).length>0)
+  run("UPDATE included_queries SET status='concluída',result=? WHERE visit=?",JSON.stringify(result),id)
+ }catch{run("UPDATE included_queries SET status='revisão' WHERE visit=?",id)}
+ return one('SELECT status,result FROM included_queries WHERE visit=?',id)
+}
 async function settle(id,simulate=false){
  let o=getOrder(id);check(o,'Pedido inexistente',404)
  if(o.paid||o.status==='expirada')return o
- if(live){
+ const card=one('SELECT * FROM card_orders WHERE id=?',id)
+ if(card){
+  const payment=await mp.approved(id,card.total)
+  if(!payment)return o
+  run('UPDATE card_orders SET payment=? WHERE id=?',String(payment),id)
+ }else if(live){
  const c=await woovi('/'+encodeURIComponent(id));check(verify(c,o),'Valor ou identificação divergente')
  if(c.status==='EXPIRED')run("UPDATE orders SET status='expirada' WHERE id=? AND paid IS NULL",id)
  if(c.status!=='COMPLETED'){
@@ -176,6 +213,7 @@ const server=http.createServer(async(q,r)=>{
  check(q.headers.host===new URL(base).host&&(!post||q.headers.origin===base),'Origem inválida',403)
  check(post||q.method==='GET','Método inválido',405)
  if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1,storage:'encrypted'})
+ if(path==='/assinar')r.setHeader('Referrer-Policy','no-referrer')
  if(secure&&existsSync(folder+'/.maintenance'))check(!post&&['/api/start','/admin','/contratos-admin','/assinar','/api/contracts/mine','/api/laudos/data','/api/listings'].includes(path),'Atualização em andamento. Tente novamente em instantes.',503)
  const cookie=name=>(q.headers.cookie||'').split(/;\s*/).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''
  const sid=digest(cookie('inspec_session')),session=sessions.get(sid)
@@ -270,7 +308,7 @@ const server=http.createServer(async(q,r)=>{
  const p=prices(),format=n=>(n/100).toLocaleString('pt-BR',{minimumFractionDigits:n%100?2:0})
  data=data.toString()
  if(!storeEnabled())data=data.replace(/<!-- STORE START -->[\s\S]*?<!-- STORE END -->/g,'')
- data=data.replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-p.placa-p.sinal,mBalance:p.completa-p.placa-p.sinal,...p})[k]))
+ data=data.replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-8000,mFull:p.completa-8000,mBalance:p.completa-p.placa-8000,...p})[k]))
  }
  return r.end(data)
  }
@@ -305,15 +343,16 @@ const server=http.createServer(async(q,r)=>{
  const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT id,user,kind,label,plate,value,paid,status,created,ref FROM orders ORDER BY created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
- const orders=all('SELECT * FROM orders WHERE user=? ORDER BY created DESC',me.id)
+ const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal FROM orders o LEFT JOIN card_orders c ON c.id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id)
  return send({orders,contracts:contracts.mine(me),visits:all("SELECT * FROM visits WHERE user=?",me.id).map(v=>({id:v.id,plate:v.plate,service:v.service,day:v.day,status:v.status,report:v.status==='Liberada'&&eligible(v)?v.report:null,...laudos.clientData(v.id),video:eligible(v)&&v.status==='Liberada'?laudos.clientData(v.id).video:'',newContract:contracts.visitState(v).buyer,paymentPending:!eligible(v)})),files:all("SELECT id,title,parent,mime,type FROM files WHERE type!='report' ORDER BY created").filter(x=>access(me.id,x.parent)),available:all("SELECT id FROM items WHERE published=1 AND kind IN ('ebook','course')").filter(x=>access(me.id,x.id)).map(x=>x.id),cases:all('SELECT id,wish,step FROM cases WHERE user=?',me.id)})
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
  if(catalog&&['/api/buy','/api/check','/admin/bill'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
+ if(path==='/admin/included-query')return send(await includedQuery(txt(b.id)))
  if(path==='/admin/store'){
  check(owner,'Acesso restrito',403)
  check(typeof b.enabled==='boolean','Estado da loja inválido')
@@ -363,11 +402,14 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/api/check'){
  const o=getOrder(txt(b.id));check(o&&(admin||o.user===me.id),'Pedido não encontrado',404)
  limit('check'+me.id,40,60000)
- return send(await settle(o.id,!live&&b.simulate===true))
+ const checked=await settle(o.id,!live&&b.simulate===true)
+ const card=one('SELECT url AS cardUrl,total AS cardTotal FROM card_orders WHERE id=?',o.id)
+ return send({...checked,...card})
  }
  if(path==='/admin/item'){
  const id=b.id?txt(b.id):uid(),i=item(id),kind=i?.kind||b.kind
  check(!b.id||i,'Produto não encontrado')
+ check(id!=='sinal'||b.price===8000,'O contrato prevê sinal de R$ 80,00.')
  check(i||['course','ebook','service'].includes(kind))
  const value=b.price===null&&!['base','placa'].includes(kind)&&id!=='placa'?null:money(b.price)
  const p={...prices(),[id]:value}
@@ -393,6 +435,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/admin/visit'){
  if(b.id)check(/^[a-f0-9-]{36}$/.test(b.id))
  const id=b.id||uid(),user=customer(b.user),v=one('SELECT * FROM visits WHERE id=?',id)
+ if(b.caseId&&!v)check(!contracts.digitalTarget(b.caseId),'Use o link de vistoria do CarHunter em Contratos.')
  if(b.caseId)check(one('SELECT id FROM cases WHERE id=? AND user=?',b.caseId,user),'A busca pertence a outro cliente')
  check(['Agendada','Realizada'].includes(b.status)&&/^\d{4}-\d\d-\d\d$/.test(b.day))
  check(b.status==='Agendada'||(v?.status==='Realizada'&&!laudos.job(id)),'Finalize a vistoria pelo módulo Laudos após conferir contrato e checklist.')
@@ -406,6 +449,7 @@ const server=http.createServer(async(q,r)=>{
  return send({id})
  }
  if(path==='/admin/bill'){
+ check(!contracts.digitalTarget(b.ref),'O cliente paga pelo link da contratação digital.',409)
  const client=customer(b.user),ref=txt(b.ref)
  const target=one('SELECT * FROM visits WHERE id=? AND user=?',ref,client)||one('SELECT * FROM cases WHERE id=? AND user=?',ref,client)
  check(target&&!target.caseId,'Vistorias do CarHunter já estão incluídas')
@@ -427,6 +471,7 @@ const server=http.createServer(async(q,r)=>{
  const priorAgreement=one('SELECT * FROM agreements WHERE visit=?',ref)
  if(priorAgreement&&prior.some(x=>x.kind==='sinal'))check(false,'Reserva existente')
  if(priorAgreement)return send(await charge(client,'sinal',item(service).title+' • sinal',priorAgreement.deposit+priorAgreement.travel,target.plate,ref))
+ check(!b.credit||service==='completa'||quote?.creditId===b.credit,'A cautelar não permite abatimento')
  const credit=b.credit?one("SELECT * FROM orders WHERE id=? AND kind='placa' AND user=? AND plate=? AND status='concluída' AND paid IS NOT NULL",b.credit,client,target.plate):null
  check(quote?(!b.credit||credit):credit,'Selecione a consulta paga da mesma placa')
  if(credit)check(!one('SELECT visit FROM agreements WHERE credit=?',credit.id),'Crédito já usado')

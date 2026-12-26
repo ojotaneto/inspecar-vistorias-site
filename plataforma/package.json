@@ -7,6 +7,6 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test.mjs && node test-contracts.mjs && node test-vault.mjs && node test-google-only.mjs"
+    "test": "node test.mjs && node test-contracts.mjs && node test-vault.mjs && node test-google-only.mjs && node test-digital.mjs"
   }
 }
