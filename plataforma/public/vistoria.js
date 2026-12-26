@@ -23,7 +23,7 @@
    [true,'Link criado','',when(p.created),pending?share():''],
    [p.client,'Contrato assinado pelo cliente','Aguardando assinatura do cliente',when(p.client),!p.client&&v.buyer?act('docs','Ler e assinar contrato'):''],
    [p.seller,'Autorização assinada pelo vendedor','Aguardando assinatura do vendedor',seller?when(p.seller):p.client&&v.buyer?'A INSPECAR enviará o link ao vendedor. Não é preciso encaminhar nada.':'',p.client&&!seller&&staff?'<div id="seller-dispatch"></div>':''],
-   [paid,'Pagamento inicial confirmado','Aguardando pagamento inicial',paid?when(p.first):v.money?money(v.money.initial)+(v.caseVisit?' · Custos operacionais e deslocamento':' · Sinal e taxa de atendimento'):'',!paid&&docs&&!v.inspector?act('money',v.owner?'Registrar recebimento':'Ver valores'):''],
+   [paid,'Pagamento inicial confirmado','Aguardando pagamento inicial',paid?when(p.first):v.money?money(v.money.initial)+(v.caseVisit?' · Custos operacionais e deslocamento':' · Confirmação do agendamento e taxa à parte'):'',!paid&&docs&&!v.inspector?act('money',v.owner?'Registrar recebimento':'Ver valores'):''],
    [p.ready,'Vistoria liberada','Liberação da vistoria',p.ready?'Requisitos atendidos':p.client&&!p.company?'Pendente a assinatura da INSPECAR.':'',p.ready&&!p.started&&staff?act('start','Iniciar vistoria'):''],
    [p.started,'Vistoria iniciada','Início da vistoria',when(p.started),p.started&&!done&&staff&&!p.deleted?act('report','Continuar checklist'):''],
    [done,'Vistoria finalizada','Finalização da vistoria',p.deleted?'Laudo excluído':p.started&&!done?'Vistoria em andamento':when(p.finished),done&&staff?act('report','Ver laudo','secondary'):''],
@@ -53,9 +53,41 @@
    (c?`<h3>Contrato de prestação de serviços</h3><div class="document" tabindex="0">${safe(c.body)}</div>`:'')+
    (c?.sign?`<form id="sign-form">${field('name','Nome completo de quem assina','text',v.buyer?v.customer.name:'',v.buyer?'readonly':'')}${field('cpf','CPF de quem assina','text','','inputmode="numeric"')}<label class="sig-check"><input name="accept" type="checkbox" required><span>${safe(c.consent)}</span></label><a href="/politica-de-privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a><button>Assinar eletronicamente</button></form>`:'')
  }
+ const whatsapp=(title,text,style)=>link('https://wa.me/5581920085098?text='+encodeURIComponent(text),title,style)
+ const help=()=>whatsapp('Está com dúvidas? Fale no WhatsApp','Olá, INSPECAR! Tenho uma dúvida sobre a vistoria '+id.slice(0,8)+'.','secondary visit-help')
+ function buyerFinance(m,p){
+  const booking=p.first?0:m.initial
+  const remaining=p.final||v.caseVisit?0:m.balance
+  const later=p.finished?0:remaining
+  const now=booking+remaining-later
+  const total=now+later
+  const lines=[]
+  const item=(label,amount,hint)=>'<div class="payment-item">'+row(label,money(amount))+'<p>'+hint+'</p></div>'
+  if(now){
+   const purpose=booking?(v.caseVisit?'da taxa de atendimento':'do agendamento'):'do saldo final'
+   const text='Olá, INSPECAR! Quero confirmar o pagamento '+purpose+' de '+money(now)+' referente à vistoria '+id.slice(0,8)+'. Podem conferir o recebimento?'
+   lines.push('<div class="due-now"><h3>Valor total a pagar agora</h3><strong>'+money(now)+'</strong><p>Pix ou maquineta, direto com a INSPECAR.</p></div>')
+   if(booking){
+    if(!v.caseVisit)lines.push(item('Confirmação do agendamento',m.deposit,'Esse valor será descontado do valor final da vistoria.'))
+    if(m.travel)lines.push(item('Custos operacionais + deslocamento',m.travel,'Taxa à parte, cobrada uma única vez por vistoria.'+(v.caseVisit?' A vistoria está incluída no CarHunter.':'')))
+   }
+   lines.push('<div class="pay-contact">'+whatsapp('Confirmar pagamento pelo WhatsApp',text,'payment-chat')+'<p>A mensagem já vai pronta. A INSPECAR confirma o recebimento neste painel.</p></div>')
+  }else{
+   lines.push('<div class="settled"><strong>'+(later?'Nada a pagar agora':'Pagamento concluído')+'</strong><p>'+(later?'O saldo só vence quando o avaliador finalizar a vistoria.':'Todos os pagamentos desta vistoria foram confirmados.')+'</p></div>')
+  }
+  if(later)lines.push(item('Pagar depois',later,'Saldo após a conclusão da vistoria, já com o desconto da confirmação do agendamento.'))
+  if(m.credit)lines.push('<p class="muted">A consulta de '+money(m.credit)+' já foi descontada do saldo.</p>')
+  for(const r of m.receipts){
+   const label=r.kind==='sinal'?'Agendamento confirmado':r.kind==='saldo'?'Saldo recebido':'Taxa recebida'
+   lines.push('<small class="payment-record">'+label+' · '+safe(r.method)+' · '+when(r.confirmed)+'</small>')
+  }
+  lines.push(row('Total em aberto',money(total),'strong'))
+  return '<div class="buyer-finance">'+lines.join('')+'</div>'
+ }
  function finance(){
   const m=v.money,p=v.progress
   if(!m)return row('Pagamento inicial',p.first?'Confirmado':'Pendente')+row(v.caseVisit?'Pacote CarHunter':'Saldo',p.final?'Confirmado':'Pendente')
+  if(v.buyer)return buyerFinance(m,p)
   const paid=(p.first?m.initial:0)+(p.final?m.balance:0)
   const totals=(v.caseVisit?row('Vistoria','Incluída no CarHunter'):row('Valor da vistoria',money(m.price)))+
    row('Custos operacionais + deslocamento',money(m.travel))+
@@ -108,7 +140,7 @@
     section('car','Veículo e atendimento',row('Veículo',v.vehicle)+row('Placa',v.plate)+row('Combustível',v.fuel)+row('Local',v.place)+row('Data',fmt(v.day))+assign+
       (v.owner&&v.service==='completa'&&p.ready?act('lookup','Consultar ou ver histórico pela placa','secondary')+'<div id="lookup"></div>':''))+
     section('seller','Dados do vendedor',row('WhatsApp',v.seller.phone)+(v.seller.name?row('Nome',v.seller.name):'')+(v.seller.document?row('CPF/CNPJ',v.seller.document):'')+(v.seller.km?row('Quilometragem',v.seller.km+' km'):'')+row('Autorização',p.seller?'Assinada':'Pendente'))+
-    section('docs','Contratos e assinaturas',documents())+section('money','Financeiro',finance())+section('report',v.buyer?'Laudo da vistoria':'Checklist e laudo',report())
+    section('docs','Contratos e assinaturas',documents())+section('money','Financeiro',finance())+(v.buyer?help():'')+section('report',v.buyer?'Laudo da vistoria':'Checklist e laudo',report())
   }
   root.innerHTML=heading+overview+`<div class="layout">${steps()}<div class="blocks">${blocks}</div></div>`
   for(const key of (keep?opened:[v.pending||v.agreement?.sign?'docs':v.report?.editable?'report':'money']))if($(key))$(key).open=true

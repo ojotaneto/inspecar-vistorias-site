@@ -80,3 +80,19 @@ input[type=checkbox]{width:22px!important;height:22px;flex:0 0 22px;margin:0;acc
 .receipt{border-top:1px solid #42454a;padding-top:16px}
 .receipt strong{color:#ffab81}
 .receipt .sig-action{width:100%}
+
+/* Resumo do contratante */
+.buyer-finance{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.buyer-finance .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;line-height:1.4;color:#f5f4f0;font-weight:600}
+.buyer-finance .row b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.buyer-finance p{font-size:13px;line-height:1.55;color:#bec3cb;margin-top:5px}
+.buyer-finance .due-now,.buyer-finance .settled{background:#17191c;border-radius:10px;padding:16px}
+.buyer-finance .due-now h3{margin:0 0 3px;font-size:14px;font-weight:600}
+.buyer-finance .due-now strong{display:block;font-size:clamp(26px,5vw,32px);line-height:1.25;color:#ff9560;letter-spacing:-.7px}
+.buyer-finance .settled strong,.buyer-finance .payment-record{color:#82d6b3}
+.buyer-finance .payment-item+.payment-item{padding-top:15px;border-top:1px solid #373a3e}
+.buyer-finance .strong{font-size:16px;padding-top:16px}
+.payment-chat,.visit-help{width:100%;line-height:1.45}
+.pay-contact p{margin-top:9px}
+.btn.visit-help{background:transparent;border-color:#3d4146;color:#ffac81}
+@media(max-width:390px){.payment-chat,.visit-help{padding:11px 9px;font-size:13px}.buyer-finance .row.strong{font-size:15px}}

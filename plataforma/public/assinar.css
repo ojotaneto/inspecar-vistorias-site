@@ -24,3 +24,14 @@
 .receipt{min-width:0;overflow-wrap:anywhere}
 .receipt select{min-width:0;max-width:100%}
 .receipt button{white-space:normal;max-width:100%}
+
+/* Espaço entre os avisos do contrato, sem afetar o formulário de aceite. */
+.signature-shell .sig-card[data-contract] [data-sellers]:not(:empty){display:grid;gap:18px;margin:21px 0}
+.signature-shell .sig-card[data-contract] .sig-warn{padding:16px;line-height:1.5}
+.signature-shell .sig-card[data-contract]>.sig-warn{margin:21px 0}
+.signature-shell .sig-card[data-contract] .sig-warn h3{margin:0 0 14px}
+.signature-shell .sig-card[data-contract] .sig-warn p{margin:0}
+.signature-shell .sig-card[data-contract] .sig-warn p+p{margin-top:14px}
+.signature-shell .sig-card[data-contract] .sig-warn>strong+p{margin-top:9px}
+.signature-shell .sig-card[data-contract]>.sig-row{margin-bottom:13px}
+.signature-shell .sig-card[data-contract]>.sig-row h2{margin-bottom:0}
