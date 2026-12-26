@@ -64,14 +64,12 @@
   const lines=[]
   const item=(label,amount,hint)=>'<div class="payment-item">'+row(label,money(amount))+'<p>'+hint+'</p></div>'
   if(now){
-   const purpose=booking?(v.caseVisit?'da taxa de atendimento':'do agendamento'):'do saldo final'
-   const text='Olá, INSPECAR! Quero confirmar o pagamento '+purpose+' de '+money(now)+' referente à vistoria '+id.slice(0,8)+'. Podem conferir o recebimento?'
-   lines.push('<div class="due-now"><h3>Valor total a pagar agora</h3><strong>'+money(now)+'</strong><p>Pix ou maquineta, direto com a INSPECAR.</p></div>')
+   lines.push('<div class="due-now"><h3>Valor total a pagar agora</h3><strong>'+money(now)+'</strong></div>')
    if(booking){
     if(!v.caseVisit)lines.push(item('Confirmação do agendamento',m.deposit,'Esse valor será descontado do valor final da vistoria.'))
     if(m.travel)lines.push(item('Custos operacionais + deslocamento',m.travel,'Taxa à parte, cobrada uma única vez por vistoria.'+(v.caseVisit?' A vistoria está incluída no CarHunter.':'')))
    }
-   lines.push('<div class="pay-contact">'+whatsapp('Confirmar pagamento pelo WhatsApp',text,'payment-chat')+'<p>A mensagem já vai pronta. A INSPECAR confirma o recebimento neste painel.</p></div>')
+   lines.push(paymentSelector(id,booking?(v.caseVisit?'deslocamento':'sinal'):'saldo',now))
   }else{
    lines.push('<div class="settled"><strong>'+(later?'Nada a pagar agora':'Pagamento concluído')+'</strong><p>'+(later?'O saldo só vence quando o avaliador finalizar a vistoria.':'Todos os pagamentos desta vistoria foram confirmados.')+'</p></div>')
   }

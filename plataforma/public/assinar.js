@@ -188,10 +188,37 @@ function trackSellers(box,c){
  const old=stopTracking
  stopTracking=()=>{old();cleanup()}
 }
+// Preferência para a conversa. Somente o administrador registra o recebimento.
+const paymentChoices=[
+ ['pix','Pix','por Pix','M3 10l5-5q1-1 2 0l2 2 2-2q1-1 2 0l5 5M3 14l5 5q1 1 2 0l2-2 2 2q1 1 2 0l5-5M2 12h5l3 3q2 2 4 0l3-3h5M7 12l3-3q2-2 4 0l3 3'],
+ ['card','Cartão','no cartão','M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM2 10h20M6 15h4'],
+ ['mixed','Combinar pagamentos (Pix + cartão)','combinando Pix e cartão','M19 9V6H5a2 2 0 0 1 0-4h12v4M3 4v14q0 2 2 2h14v-5M21 9h-5a3 3 0 0 0 0 6h5ZM16 12h.1']
+]
+const chatPreferences=new Map()
+function paymentSelector(ref,kind,value){
+ const key=kind+'-'+ref
+ const selected=chatPreferences.get(key)||'pix'
+ const purpose={sinal:'o agendamento da vistoria',saldo:'o saldo da vistoria',busca:'o CarHunter',deslocamento:'a taxa da vistoria do CarHunter'}[kind]
+ const url=phrase=>'https://wa.me/5581920085098?text='+encodeURIComponent(
+  'Olá, INSPECAR! Gostaria de pagar '+purpose+' '+phrase+'. Valor de '+money(value)+' (ref. '+ref.slice(0,8)+').')
+ const rows=paymentChoices.map(([method,label,phrase,path])=>
+  '<label><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>'+
+  '<span>'+label+'</span><input type="radio" name="'+esc(key)+'" value="'+method+'" data-chat-url="'+esc(url(phrase))+'"'+(method===selected?' checked':'')+'></label>')
+ return '<fieldset class="pay-choice"><legend>Selecione a forma de pagamento</legend>'+rows.join('')+
+  '<a class="sig-action payment-chat" target="_blank" rel="noopener noreferrer" href="'+esc(url(paymentChoices.find(x=>x[0]===selected)[2]))+'">Pagar agora</a>'+
+  '<small>Você vai combinar o pagamento pelo WhatsApp da INSPECAR.</small></fieldset>'
+}
+document.addEventListener('change',e=>{
+ const radio=e.target
+ if(!radio.matches('.pay-choice input[data-chat-url]:checked'))return
+ chatPreferences.set(radio.name,radio.value)
+ radio.closest('fieldset').querySelector('.payment-chat').href=radio.dataset.chatUrl
+})
+
 function receiptUI(d,owner){
  const heading='<strong>'+esc(d.label)+' · '+money(d.value)+'</strong>'
  const notice=d.previous?'<p>Já existe uma cobrança anterior. Confira o extrato antes de confirmar e evite cobrar duas vezes.</p>':''
- if(!owner)return '<div class="sig-warn warn">'+heading+'<p>Pagamento direto à INSPECAR, por Pix ou na maquineta. Se você já pagou, aguarde nossa confirmação.</p></div>'
+ if(!owner)return '<div class="sig-warn warn">'+heading+paymentSelector(d.ref,d.kind,d.value)+'</div>'
  return '<form class="sig-warn receipt" data-receipt="'+esc(d.ref)+'">'+heading+notice+'<label>Como você recebeu?<select required name="method"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Maquineta</option></select></label><button type="submit" class="sig-action">Confirmar recebimento · '+money(d.value)+'</button></form>'
 }
 async function confirmReceipt(id,d,method){

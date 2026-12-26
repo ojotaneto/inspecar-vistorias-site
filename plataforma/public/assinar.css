@@ -35,3 +35,17 @@
 .signature-shell .sig-card[data-contract] .sig-warn>strong+p{margin-top:9px}
 .signature-shell .sig-card[data-contract]>.sig-row{margin-bottom:13px}
 .signature-shell .sig-card[data-contract]>.sig-row h2{margin-bottom:0}
+
+/* Escolha de pagamento no painel e nos contratos do cliente. */
+.signature-page .pay-choice{box-sizing:border-box;border:0;min-width:0;width:100%;margin:0;padding:0}
+.signature-page .pay-choice legend{color:#f5f4f0;font-size:15px;font-weight:700;line-height:1.4;padding:0;margin:0 0 12px}
+.signature-page .pay-choice label{box-sizing:border-box;display:grid;grid-template-columns:22px minmax(0,1fr) 19px;gap:12px;align-items:center;min-height:52px;margin:0 0 9px;padding:12px 14px;border:1px solid #474b50;border-radius:10px;background:#1c1e21;font-size:14px;line-height:1.45;font-weight:600;cursor:pointer;color:#f5f4f0}
+.signature-page .pay-choice label:has(input:checked){background:#30231d;border-color:#f07840}
+.signature-page .pay-choice svg{color:#abb1b9}
+.signature-page .pay-choice label:has(input:checked) svg{color:#ff9867}
+.signature-page .pay-choice label:focus-within{outline:2px solid #ffae82;outline-offset:2px}
+.signature-page .pay-choice input[type=radio]{box-sizing:border-box;appearance:auto;accent-color:#ff8044;min-height:0;width:19px;height:19px;min-width:0;max-width:19px;margin:0;padding:0;cursor:pointer}
+.signature-page .pay-choice .payment-chat{width:100%;margin-top:7px;min-height:48px;color:#141619;background:#ed682d;font-size:15px;font-weight:700;text-align:center}
+.signature-page .pay-choice small{display:block;text-align:center;color:#bdc3cb;font-size:13px;line-height:1.5;margin-top:10px}
+.signature-shell .sig-warn>.pay-choice{margin-top:18px}
+@media(max-width:380px){.signature-page .pay-choice label{gap:9px;padding:11px}}
