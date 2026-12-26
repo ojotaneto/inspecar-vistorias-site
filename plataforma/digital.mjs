@@ -102,7 +102,16 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   const price=parent?0:amount(p[kind],'serviço')
   check(parent||price>(kind==='busca'?0:8000),'Confira o preço no painel')
   const offer={kind,price,mechanical:p.completa,caseId:parent?.target||'',day,fee:VISIT_FEE,travel:kind==='busca'?0:VISIT_FEE}
-  const raw=token(),id=uid()
+  // A retry after a lost response must recover the same pending invitation.
+  const raw=b.inviteToken??token()
+  check(typeof raw==='string'&&/^[A-Za-z0-9_-]{43}$/.test(raw),'Identificador de convite inválido')
+  const existing=one('SELECT * FROM intake WHERE hash=?',sha(raw))
+  if(existing){
+   const saved=JSON.parse(existing.offer)
+   check(!existing.done&&existing.expires>now()&&!saved.account&&saved.kind===kind&&saved.day===day&&saved.caseId===offer.caseId,'Este link já foi utilizado, expirou ou foi cancelado. Confira os atendimentos.',409)
+   return {id:existing.id,url:'/assinar#novo='+raw,...saved}
+  }
+  const id=uid()
   run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
   return {id,url:'/assinar#novo='+raw,...offer}
  }

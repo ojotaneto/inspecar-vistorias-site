@@ -31,7 +31,21 @@ $('sign-out').onclick=async()=>{await api('/api/out',{});location.href=initial?'
 
 
 const money=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
-const digital=(action,data)=>api('/api/contracts/digital/'+action,data)
+async function digital(action,data){
+ const path='/api/contracts/digital/'+action
+ if(!['seller-invite','seller-status','generate'].includes(action))return api(path,data)
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000)
+ try{
+  const r=await fetch(path,{method:'POST',cache:'no-store',body:JSON.stringify(data),signal:controller.signal})
+  const result=await r.json()
+  if(!r.ok)throw Error(result.error||'Não foi possível concluir. HTTP '+r.status)
+  return result
+ }catch(e){
+  if(controller.signal.aborted)throw Error('O servidor não respondeu em 15 segundos. Tente novamente.')
+  if(e instanceof TypeError||e instanceof SyntaxError)throw Error('Não foi possível confirmar a resposta do servidor. Confira a conexão.')
+  throw e
+ }finally{clearTimeout(timer)}
+}
 const field=(key,title,type='text',value='',attrs='')=>'<label>'+title+'<input name="'+key+'" type="'+type+'" required value="'+esc(value)+'" '+attrs+'></label>'
 const titles={busca:'CarHunter',visita:'Vistoria do CarHunter',completa:'Vistoria mecânica completa',cautelar:'Vistoria cautelar'}
 const action=(id,title)=>'<button type="button" class="sig-action" id="'+id+'">'+title+'</button>'

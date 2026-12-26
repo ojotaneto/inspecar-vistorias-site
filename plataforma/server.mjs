@@ -213,6 +213,11 @@ const server=http.createServer(async(q,r)=>{
  const url=new URL(q.url,base),path=url.pathname,post=q.method==='POST'
  check(q.headers.host===new URL(base).host&&(!post||q.headers.origin===base),'Origem inválida',403)
  check(post||q.method==='GET','Método inválido',405)
+ if(post&&['/api/contracts/digital/create','/api/contracts/digital/links','/api/contracts/invite','/api/contracts/digital/seller-invite','/api/contracts/digital/generate'].includes(path)){
+  const at=Date.now()
+  // Never log a token, query string, contact, cookie or request body.
+  r.once('close',()=>console.info('INSPECAR_LINK',path,r.writableFinished?r.statusCode:'interrompido',Date.now()-at+'ms'))
+ }
  if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1,storage:'encrypted'})
  if(path==='/assinar')r.setHeader('Referrer-Policy','no-referrer')
  if(secure&&existsSync(folder+'/.maintenance'))check(!post&&['/api/start','/admin','/contratos-admin','/assinar','/api/contracts/mine','/api/laudos/data','/api/listings'].includes(path),'Atualização em andamento. Tente novamente em instantes.',503)
