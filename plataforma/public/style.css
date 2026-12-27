@@ -615,3 +615,5 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
 #servicos .plans .plan-more ul{margin:0 0 8px}
 #servicos .plans .plan-more summary:focus-visible{outline:2px solid var(--orange);outline-offset:3px;border-radius:8px}
 #servicos .plans small{padding:8px 0 12px}
+
+#consulta .plateIntro>.inspec-consulta-logo{display:block;flex:0 0 52px;width:52px;height:52px;stroke:none} #consulta .inspec-consulta-action{display:flex;flex-direction:column;align-items:flex-start;gap:8px} #consulta .inspec-consulta-action .cta{width:100%;justify-content:center;text-align:center} #consulta .inspec-consulta-action small{font-size:.85rem} 
