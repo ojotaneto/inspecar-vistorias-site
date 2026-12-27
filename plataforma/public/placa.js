@@ -173,7 +173,7 @@ function products(){
 }
 async function setup(){
  cfg=await api('start')
- document.querySelector('.alternatives').hidden=cfg.catalog
+ el('mode').hidden=cfg.live||cfg.catalog
  el('who').textContent=cfg.me?cfg.me.name.split(' ')[0]:'Minha conta'
 
  products()
