@@ -638,7 +638,9 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
  #servicos .plans{grid-template-columns:repeat(2,minmax(0,1fr));max-width:none}
  #servicos .plans .service-title{min-height:50px}
  #servicos .plans article>ul{min-height:calc(5.54rem + 40px)}
- #servicos .plans:has(details[open]){align-items:start}
+ #servicos .plans:has(details[open]){grid-auto-rows:1fr}
+ #servicos .plans:has(details[open]) article>ul{flex:none}
+ #servicos .plans:has(details[open]) article>a{margin-top:auto}
 }
 @media(min-width:1230px){
  #servicos .plans{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -665,3 +667,18 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
 #extras .product-type small{font-size:.78rem;font-weight:600;letter-spacing:.04em}
 #extras h3{font-size:clamp(1.2rem,1.6vw,1.45rem);font-weight:750;line-height:1.25;letter-spacing:-.025em}
 @media(max-width:600px){#extras .sheet{grid-template-columns:minmax(0,1fr)}#extras b{text-align:left;max-width:none}}
+
+#preferencias{scroll-margin-top:104px}
+#preferencias .hunt-field{position:relative;min-width:0}
+#preferencias .hunt-suggestions{position:absolute;inset:auto 0 auto;top:100%;z-index:5;max-height:220px;overflow:auto;overscroll-behavior:contain;list-style:none;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px;margin-top:4px}
+#preferencias .hunt-suggestions li{cursor:pointer;padding:11px 12px;border-radius:6px;overflow-wrap:anywhere}
+#preferencias .hunt-suggestions li:is(:hover,[aria-selected=true]){background:#e85d2525;color:var(--light)}
+#preferencias .hunt-pair{display:grid;grid-template-columns:minmax(0,1fr) 105px;gap:12px}
+#preferencias #escolhidos{list-style:none;margin:0;padding:0}
+#escolhidos li{display:flex;align-items:center;justify-content:space-between;font-size:.9rem;gap:10px;overflow-wrap:anywhere;border-bottom:1px solid var(--line);padding:4px 0}
+#preferencias :is(#add-car,#escolhidos button){background:none;border:0;padding:0;min-height:44px;color:var(--light);font-size:.9rem;font-weight:700}
+#preferencias .hunt-help{display:block;text-align:center;color:var(--light);font-weight:700;font-size:.94rem;padding:15px 0 2px}
+#preferencias #hunt-status:empty{display:none}
+#preferencias #hunt-status{font-size:.9rem;color:var(--light)}
+#preferencias .cta{white-space:normal}
+@media(max-width:500px){#preferencias .hunt-pair{grid-template-columns:minmax(0,1fr);gap:0}#preferencias input{font-size:16px}}

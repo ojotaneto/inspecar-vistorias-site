@@ -86,6 +86,17 @@ const pay=async(id,kind,value)=>{
 }
 try{
  await start();await google(a,owner,'owner');await google(buyer,form.email,'buyer');await google(outsider,'outsider@example.org','outsider')
+ const catalogItems=(await guest('/api/start')).items
+ assert.equal(catalogItems.find(i=>i.id==='express').price,16990)
+ assert.equal(catalogItems.find(i=>i.id==='guia').price,0)
+ const sampleBook=Buffer.from('%PDF-1.4 mock')
+ const guide=await a('/admin/upload?type=ebook&title=Guia&ext=pdf&parent=guia',sampleBook)
+ const lesson=await a('/admin/upload?type=lesson&title=Aula&ext=pdf&parent=curso',sampleBook)
+ await guest('/file/'+guide.id,null,401)
+ assert.deepEqual(await buyer('/file/'+guide.id),sampleBook)
+ await buyer('/file/'+lesson.id,null,403)
+ assert.ok((await buyer('/api/me')).available.includes('guia'))
+
  await dig(guest,'create',{},401);await dig(outsider,'create',{},404)
  const link=await create('completa',{email:'ignored@example.org',travel:1})
  const linked=(await dig(a,'links',{})).find(x=>x.kind==='completa')
@@ -386,8 +397,8 @@ try{
  const ownURL='/api/vistoria?id='+issued.visit,ownContract=await get(buyer,issued.id)
  assert.match(ownContract.body,/Pós-compra/)
  assert(!/vendedor|loja|desmontagens serão/i.test(ownContract.body))
- assert.match(ownContract.body,/199,90/)
- assert.equal((await buyer(ownURL)).money.balance,11990)
+ assert.match(ownContract.body,/169,90/)
+ assert.equal((await buyer(ownURL)).money.balance,8990)
  await signDoc(buyer,ownContract)
  await signDoc(a,await get(a,issued.id))
  await a('/api/laudos/start',{id:issued.visit},400)
@@ -397,7 +408,7 @@ try{
  await a('/api/laudos/start',{id:issued.visit})
  await finishExpress(issued.visit)
  await a('/admin/release',{id:issued.visit},400)
- await pay(issued.id,'saldo',11990)
+ await pay(issued.id,'saldo',8990)
  await a('/admin/release',{id:issued.visit})
  assert((await buyer(ownURL)).file)
  for(const kind of ['cautelar','completa']){

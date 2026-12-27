@@ -1,13 +1,96 @@
-const hunter=document.getElementById('huntLink');
-const defaultHunter= hunter.href;
-function composeHunter(){
- const model=document.getElementById('model').value.trim();
- const budget=document.getElementById('budget').value.trim();
- const lines=['Olá! Tenho interesse no CarHunter.',model && 'Procuro: '+model,budget && 'Orçamento: '+budget,'Podemos conversar sobre a busca?'];
- hunter.href=model||budget?'https://wa.me/5581920085098?text='+encodeURIComponent(lines.filter(Boolean).join('\n')):defaultHunter;
+function setupCarHunter(){
+ const area=document.getElementById('preferencias')
+ const link=document.getElementById('huntLink'),budget=document.getElementById('budget')
+ const fields=['marca','modelo','ano'].map(id=>document.getElementById('hunt-'+id))
+ const [make,model,year]=fields
+ const picks=[], list=document.getElementById('escolhidos')
+ const status=document.getElementById('hunt-status')
+ const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'')
+ let catalog=[],pending
+ function load(){
+  if(pending)return
+  pending=fetch('/carros-br.json').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{
+   catalog=data
+   fields.forEach((f,i)=>{if(f===document.activeElement) suggest(i)})
+  }).catch(()=>{pending=null;status.textContent='Sugestões indisponíveis. Você pode digitar os dados do carro.'})
+ }
+ function choices(i){
+  if(i===0)return catalog.map(x=>x[0])
+  const models=catalog.find(x=>norm(x[0])===norm(make.value))?.[1]||[]
+  if(i===1)return models.map(x=>x[0])
+  const exact=models.find(x=>norm(x[0])===norm(model.value))
+  const years=exact?exact[1]:models.filter(x=>norm(x[0]).includes(norm(model.value))).flatMap(x=>x[1])
+  return [...new Set(years)].sort((a,b)=>b-a).map(String)
+ }
+ function close(f){
+  const box=f.nextElementSibling
+  box.hidden=true;f.setAttribute('aria-expanded','false');f.removeAttribute('aria-activedescendant')
+ }
+ function suggest(i){
+  const f=fields[i],box=f.nextElementSibling,q=norm(f.value)
+  const found=choices(i).filter(x=>norm(x).includes(q)).sort((a,b)=>Number(norm(b).startsWith(q))-Number(norm(a).startsWith(q)))
+  close(f);box.replaceChildren()
+  if(!found.length)return
+  for(const name of found){
+   const option=document.createElement('li')
+   option.role='option';option.id=box.id+'-'+box.childElementCount;option.textContent=name
+   option.addEventListener('mousedown',e=>e.preventDefault())
+   option.onclick=()=>{f.value=name;close(f);compose();if(i<2)fields[i+1].focus()}
+   box.append(option)
+  }
+  box.hidden=false;box.scrollTop=0;f.setAttribute('aria-expanded','true')
+ }
+ function draft(){return fields.map(f=>f.value.trim()).filter(Boolean).join(' ')}
+ function compose(){
+  const current=draft(),cars=picks.slice()
+  if(current&&!cars.includes(current))cars.push(current)
+  const message=['Olá! Tenho interesse no CarHunter.',cars.length===1?'Procuro: '+cars[0]:cars.length?'Modelos de interesse:\n'+cars.map((v,i)=>(i+1)+'. '+v).join('\n'):'',budget.value.trim()?'Orçamento: '+budget.value.trim():'','Podemos conversar sobre a busca?']
+  link.href='https://wa.me/5581920085098?text='+encodeURIComponent(message.filter(Boolean).join('\n'))
+ }
+ function render(){
+  list.replaceChildren()
+  picks.forEach((name,i)=>{
+   const row=document.createElement('li'),remove=document.createElement('button')
+   row.textContent=name;remove.type='button';remove.textContent='Remover';remove.setAttribute('aria-label','Remover '+name)
+   remove.onclick=()=>{picks.splice(i,1);render();make.focus()}
+   row.append(remove);list.append(row)
+  })
+  compose()
+ }
+ fields.forEach((f,i)=>{
+  const box=f.nextElementSibling
+  f.addEventListener('focus',()=>{load();suggest(i)})
+  f.addEventListener('input',()=>{status.textContent='';suggest(i);compose()})
+  f.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==f)close(f)},160))
+  f.addEventListener('keydown',e=>{
+   if(e.key==='Escape'){close(f);return}
+   if(!['ArrowUp','ArrowDown','Enter'].includes(e.key))return
+   if(box.hidden&&e.key!=='Enter')suggest(i)
+   if(box.hidden)return
+   const active=box.querySelector('[aria-selected="true"]')
+   if(e.key==='Enter'){if(active){e.preventDefault();active.click()}return}
+   e.preventDefault()
+   const next=e.key==='ArrowDown'?active?.nextElementSibling||box.firstElementChild:active?.previousElementSibling||box.lastElementChild
+   active?.setAttribute('aria-selected','false');next.setAttribute('aria-selected','true')
+   f.setAttribute('aria-activedescendant',next.id);next.scrollIntoView({block:'nearest'})
+  })
+ })
+ document.getElementById('add-car').onclick=()=>{
+  if(!make.value.trim()||!model.value.trim()){
+   status.textContent='Informe a marca e o modelo para adicionar à lista.'
+   ;(!make.value.trim()?make:model).focus();return
+  }
+  const name=draft()
+  if(!picks.includes(name))picks.push(name)
+  fields.forEach(f=>{f.value='';close(f)});status.textContent='';render();make.focus()
+ }
+ budget.addEventListener('input',compose);link.addEventListener('click',compose)
+ if('IntersectionObserver' in window){
+  const io=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){io.disconnect();load()}},{rootMargin:'300px'})
+  io.observe(area)
+ }else load()
 }
-document.querySelectorAll('.brief input').forEach(el=>el.addEventListener('input',composeHunter));
-hunter.addEventListener('click',composeHunter);
+setupCarHunter()
 
 const el=id=>document.getElementById(id);
 const panel=el('panel'), content=el('content');
@@ -168,7 +251,7 @@ function auth(after){
 function products(){
  const icons={service:'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 12h2m3 0h2m3 0h2"/>',course:'<path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/>',ebook:'<path d="M12 5v16M3 4h4q5 0 5 3 0-3 5-3h4v15h-4q-5 0-5 2-1-2-5-2H3z"/>',app:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M9 12h2l1-3 2 6 1-3h1M11 19h2"/>'}
  const titles={service:'Serviço',course:'Curso',ebook:'E-book',app:'Monitoramento'}
- el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><div class="product-type"><span class="product-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(icons[i.kind]||icons.service)+'</svg></span><small>'+clean(titles[i.kind]||'Produto')+'</small></div><h3>'+clean(i.title)+'</h3><b>'+realPrice(i.price)+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="https://consulta.inspec.api.br/" target="_blank" rel="noopener noreferrer" class="cta">Consultar placa</a>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
+ el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><div class="product-type"><span class="product-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(icons[i.kind]||icons.service)+'</svg></span><small>'+clean(titles[i.kind]||'Produto')+'</small></div><h3>'+clean(i.title)+'</h3><b>'+(i.id==='guia'&&i.price===0?'Grátis':realPrice(i.price))+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="https://consulta.inspec.api.br/" target="_blank" rel="noopener noreferrer" class="cta">Consultar</a>':i.id==='curso'||i.id==='guia'?'<button class="cta" data-product="'+i.id+'">'+(i.id==='curso'?'Assistir':i.price===0?'Baixar (grátis)':'Baixar')+'</button>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
  el('extras').querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>product(b.dataset.product))
 }
 async function setup(){
@@ -222,11 +305,22 @@ async function account(page='home'){
 }
 async function product(id){
  if(!cfg)await setup()
+ const selected=cfg.items.find(x=>x.id===id)
+ if(selected&&!selected.ready&&['guia','curso'].includes(id)){
+  showPanel(selected.title,'<p>'+(id==='guia'?'O PDF ainda não está disponível.':'As aulas ainda não estão disponíveis.')+'</p>');return
+ }
  if(!cfg.me)return auth(()=>product(id))
  profile=await api('me')
  const i=cfg.items.find(x=>x.id===id),files=profile.files.filter(f=>f.parent===id)
  let body=''
- if(profile.available.includes(id))body=files.map(f=>'<div class="sheet"><b>'+clean(f.title)+'</b>'+(f.mime.startsWith('video')?'<video playsinline controls preload="metadata" style="width:100%;display:block;margin-top:15px" src="/file/'+f.id+'"></video>':'<a class="contact" href="/file/'+f.id+'" target="_blank">Abrir PDF</a>')+'</div>').join('')||empty
+ if(id==='guia'&&i.price===0&&profile.available.includes(id)&&files.length===1&&files[0].mime==='application/pdf'){
+  const download=document.createElement('a')
+  download.href='/file/'+encodeURIComponent(files[0].id)
+  download.download='Carros-e-seus-problemas-cronicos.pdf'
+  document.body.append(download);download.click();download.remove();return
+ }
+ if(id==='curso'&&cfg.catalog&&!profile.available.includes(id))body='<p>O acesso às aulas é liberado após a compra.</p>'+wa('Olá! Quero assistir ao curso '+i.title+'.','Falar com a INSPECAR')
+ else if(profile.available.includes(id))body=files.map(f=>'<div class="sheet"><b>'+clean(f.title)+'</b>'+(f.mime.startsWith('video')?'<video playsinline controls preload="metadata" style="width:100%;display:block;margin-top:15px" src="/file/'+f.id+'"></video>':'<a class="contact" href="/file/'+f.id+'" target="_blank">Abrir PDF</a>')+'</div>').join('')||empty
  else if(i.ready&&i.price>0&&!cfg.catalog)body='<p>'+realPrice(i.price)+' • Acesso após o pagamento</p><button id="buyNow" class="cta">Gerar Pix</button>'
  else body='<p>Conteúdo indisponível para compra.</p>'
  showPanel(i.title,body,()=>account())
