@@ -710,3 +710,15 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
 #preferencias h3:focus{outline:0}
 #preferencias #huntLink{white-space:normal}
 @media(max-width:380px){#preferencias .hunt-actions button{padding-inline:10px}}
+
+#carhunter .hunt{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center;gap:6%}
+#carhunter .bio{margin:0;gap:20px;justify-self:center;font-size:clamp(1.1rem,1.6vw,1.4rem);line-height:1.45;font-weight:400;color:var(--ink)}
+#carhunter .bio div{max-width:26ch;text-wrap:balance}
+#carhunter .bio b{display:block;color:var(--light);margin-bottom:4px}
+@media(max-width:850px){
+ #carhunter .hunt{grid-template-columns:minmax(0,1fr);justify-items:center;gap:28px}
+ #carhunter #preferencias{width:min(100%,540px)}
+ #hunt-menu h3{text-align:center}
+ #carhunter .bio{gap:14px;font-size:1rem}
+ #carhunter .bio img{width:64px;height:64px}
+}
