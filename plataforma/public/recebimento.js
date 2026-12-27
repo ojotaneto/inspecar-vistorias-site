@@ -27,7 +27,7 @@ async function reviewReceipt(request,path,data){
   val.textContent=v
   find('dl').append(key,val)
  }
- find('label span').textContent=info.method==='Pix'?'Conferi o crédito do Pix no extrato da conta.':'Conferi a aprovação da venda na maquineta.'
+ find('label span').textContent=info.stage==='Vistoria Avulsa'?'Conferi o recebimento integral do valor desta vistoria.':info.method==='Pix'?'Conferi o crédito do Pix no extrato da conta.':'Conferi a aprovação da venda na maquineta.'
  const check=find('input'),post=find('[data-post]')
  check.onchange=()=>{post.disabled=!check.checked}
  dialog.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>dialog.close('cancel'))

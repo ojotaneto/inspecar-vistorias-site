@@ -76,8 +76,12 @@ async function go(t=tab,id=''){
 }
 async function logout(){await req('/api/out',{});location.replace('/')}
 function sum(list){return br(list.reduce((s,x)=>s+x.value,0))}
+function internalName(id,user){
+ const v=D.internal.find(x=>x.visit===id)
+ return v?esc(v.name||'Uso interno'):client(user)
+}
 function orderTable(rows){
- return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),client(o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.method?' · '+esc(o.method):'')+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.paid||['sinal','saldo','busca','deslocamento'].includes(o.kind)?'<span class="blankAction">—</span>':button('Verificar',"verify('"+o.id+"')")]))
+ return table('Data|Cliente|Descrição|Valor|Situação|Ações',rows.map(o=>[date(o.created),internalName(o.ref,o.user),esc(o.label)+' '+esc(o.plate)+'<small>'+o.id+'</small>',br(o.value),esc(o.status)+(o.method?' · '+esc(o.method):'')+(o.paid?'<small>Recebido em '+date(o.paid)+'</small>':''),o.kind==='avulsa'?'<a class="minor" href="/vistoria?id='+esc(o.ref)+'">Gerenciar</a>':o.paid||['sinal','saldo','busca','deslocamento'].includes(o.kind)?'<span class="blankAction">—</span>':button('Verificar',"verify('"+o.id+"')")]))
 }
 async function verify(id){await req('/api/check',{id});await go(tab,selected)}
 function render(){
@@ -89,7 +93,7 @@ function render(){
  if(tab==='orders'){
  v.innerHTML='<form id="period">'+inp('from','De',today().slice(0,8)+'01','date')+inp('to','Até',today(),'date')+'<button class="cta">Filtrar</button></form><p>Recebimentos brutos pela data de confirmação. Pendências pela data de criação. Sem deduzir taxas ou estornos.</p><div id="ledger"></div>'
  $('period').onsubmit=e=>{e?.preventDefault();const {from,to}=Object.fromEntries(new FormData($('period'))),rows=D.orders.filter(o=>{const d=date(o.paid||o.created).split('/').reverse().join('-');return from<=d&&d<=to}),p=rows.filter(o=>o.paid)
- $('ledger').innerHTML=metrics([['Recebido',sum(p)],['Pendente',sum(rows.filter(x=>!x.paid&&x.status!=='expirada'))],['Consultas',sum(p.filter(x=>x.kind==='placa'))],['CarHunter',sum(p.filter(x=>x.kind==='busca'))],['Vistorias',sum(p.filter(x=>['saldo','sinal','deslocamento'].includes(x.kind)))],['Produtos',sum(p.filter(x=>x.kind==='produto'))]])+orderTable(rows)}
+ $('ledger').innerHTML=metrics([['Recebido',sum(p)],['Pendente',sum(rows.filter(x=>!x.paid&&x.status!=='expirada'))],['Consultas',sum(p.filter(x=>x.kind==='placa'))],['CarHunter',sum(p.filter(x=>x.kind==='busca'))],['Vistorias',sum(p.filter(x=>['saldo','sinal','deslocamento','avulsa'].includes(x.kind)))],['Produtos',sum(p.filter(x=>x.kind==='produto'))]])+orderTable(rows)}
  $('period').onsubmit();return
  }
  if(tab==='listings'){
@@ -113,7 +117,7 @@ function render(){
  }
  if(tab==='visits'){
  const x=D.visits.find(x=>x.id===selected)||{}
- if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><a class="cta" href="/contratos-admin">Criar link de contratação</a>'+((D.pendingVisits||[]).length?'<h2>Links em andamento</h2>'+table('Data|Serviço|Situação|',D.pendingVisits.map(x=>[x.day?x.day.split('-').reverse().join('/'):'A definir',x.kind==='visita'?'CarHunter':prod(x.kind),'Link criado · #'+esc(x.id.slice(0,8)),'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>'])):'')+'<h2>Vistorias</h2>'+visitTable(D.visits);return}
+ if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><a class="cta" href="/contratos-admin">Criar link de contratação</a><details class="panel"><summary>Nova vistoria Avulsa</summary><div id="internal-form"></div></details>'+((D.pendingVisits||[]).length?'<h2>Links em andamento</h2>'+table('Data|Serviço|Situação|',D.pendingVisits.map(x=>[x.day?x.day.split('-').reverse().join('/'):'A definir',x.kind==='visita'?'CarHunter':prod(x.kind),'Link criado · #'+esc(x.id.slice(0,8)),'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>'])):'')+'<h2>Vistorias</h2>'+visitTable(D.visits);internalForm();return}
  v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+(x.id?'<a class="minor" href="/contratos-admin?target='+encodeURIComponent(x.id)+'">Contratos e assinaturas</a>':'')+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
  if(x.id&&x.status!=='Liberada'){
  const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
@@ -138,7 +142,7 @@ function render(){
  }
 }
 function hidden(user,ref,kind){return select('method','Forma de recebimento',[['','Selecione'],['pix','Pix'],['maquineta','Maquineta']])+'<input type="hidden" name="user" value="'+user+'"><input type="hidden" name="ref" value="'+ref+'"><input type="hidden" name="kind" value="'+kind+'">'}
-function visitTable(rows){return table('Data|Cliente|Placa|Serviço|Situação|',rows.map(x=>[x.day.split('-').reverse().join('/'),client(x.user),esc(x.plate),x.caseId?'CarHunter':prod(x.service),x.status,D.digital.includes(x.id)?'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>':x.status==='Liberada'?'Concluída':button('Gerenciar',"go('visits','"+x.id+"')")]))}
+function visitTable(rows){return table('Data|Cliente|Placa|Serviço|Situação|',rows.map(x=>[x.day.split('-').reverse().join('/'),internalName(x.id,x.user),esc(x.plate),D.internal.some(i=>i.visit===x.id)?'Avulsa · '+prod(x.service):x.caseId?'CarHunter':prod(x.service),x.status,D.internal.some(i=>i.visit===x.id)||D.digital.includes(x.id)?'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>':x.status==='Liberada'?'Concluída':button('Gerenciar',"go('visits','"+x.id+"')")]))}
 function fileList(id){return D.files.filter(x=>x.parent===id).map(x=>'<a class="minor" href="/file/'+x.id+'" target="_blank">'+esc(x.title)+'</a>').join(' ')}
 function upload(id,type){return form('/admin/upload',inp('title',type==='lesson'?'Nome da aula':'Título do PDF')+'<label>Arquivo de até 1 GB<input required name="file" type="file" accept="'+(type==='lesson'?'.pdf,.webm,.mp4':'.pdf')+'"></label><input type="hidden" name="parent" value="'+id+'"><input type="hidden" name="type" value="'+type+'">','Enviar arquivo')}
 document.addEventListener('submit',async e=>{
@@ -226,3 +230,50 @@ window.addEventListener('storage',async e=>{
   else render()
  }catch{tell('Atualize a página para conferir os recebimentos.')}
 })
+
+function internalForm(){
+ const host=$('internal-form')
+ host.innerHTML=`<p>Uso exclusivo do administrador. Sem contrato, assinatura ou envio automático ao cliente.</p>
+ <form>
+ <label>Placa<input name="plate" maxlength="10" required></label>
+ <label>Marca, modelo e ano<input name="vehicle" maxlength="150" required></label>
+ <label>Serviço<select name="service"><option value="express">Express</option><option value="cautelar">Cautelar</option><option value="completa">Mecânica completa</option></select></label>
+ <label>Observações internas<textarea name="notes" maxlength="1200"></textarea></label>
+ <label>Adicionar dados do cliente<select name="add"><option value="">Não</option><option value="yes">Sim</option></select></label>
+ <label>Nome do cliente<input name="customerName" maxlength="150" required></label>
+ <label>WhatsApp com DDD<input name="phone" type="tel" required></label>
+ <label>CPF opcional<input name="cpf" maxlength="18"></label>
+ <label>E-mail opcional<input name="email" type="email"></label>
+ <label>Cobrança<select name="status" required><option value="">Selecione</option><option value="free">Sem cobrança</option><option value="pending">Remunerada · A receber</option><option value="paid">Remunerada · Recebido</option></select></label>
+ <label>Valor em reais<input name="value" required type="number" min="0.01" step="0.01"></label>
+ <label>Recebido por<select required name="payment"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Cartão</option><option value="cash">Dinheiro</option><option value="mixed">Pagamento combinado</option></select></label>
+ <button class="cta">Criar vistoria Avulsa</button></form>`
+ const f=host.querySelector('form'),fields=f.elements,id=crypto.randomUUID()
+ function show(key,on){
+  const input=fields.namedItem(key)
+  input.disabled=!on
+  input.parentElement.hidden=!on
+  input.parentElement.style.display=on?'':'none'
+ }
+ f.onchange=()=>{
+  for(const key of ['customerName','phone','cpf','email'])show(key,fields.add.value==='yes')
+  show('value',['paid','pending'].includes(fields.status.value))
+  show('payment',fields.status.value==='paid')
+ }
+ f.onchange()
+ f.onsubmit=async e=>{
+  e.preventDefault()
+  const b=Object.fromEntries(new FormData(f))
+  const data={id,plate:b.plate,vehicle:b.vehicle,service:b.service,notes:b.notes.trim(),status:b.status,value:Math.round(Number(b.value||0)*100),method:b.payment}
+  if(b.add)data.customer={name:b.customerName,phone:b.phone,cpf:b.cpf,email:b.email}
+  const btn=f.querySelector('button')
+  if(btn.disabled)return
+  btn.disabled=true
+  try{
+   const saved=b.status==='paid'?await reviewReceipt(req,'/admin/avulsa',data):await req('/admin/avulsa',data)
+   if(saved&&b.status==='paid')try{localStorage.setItem('inspecar-receipt',String(Date.now()))}catch{}
+  if(saved)location.assign('/vistoria?id='+encodeURIComponent(saved.id))
+  }catch(err){tell(err.message)}
+  finally{btn.disabled=false}
+ }
+}

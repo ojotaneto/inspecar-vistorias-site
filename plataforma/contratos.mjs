@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const templates=JSON.parse(readFileSync(new URL('./contratos-padrao.json',import.meta.url),'utf8'))
 const sha=b=>createHash('sha256').update(b).digest('hex'),token=()=>randomBytes(32).toString('base64url'),now=()=>Date.now()
 const company='INSPECAR, CNPJ 56.388.600/0001-23, endereço Av. Ulisses Montarroyos, 6036'
-const labels={cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',busca:'CarHunter',vendedor:'Autorização do vendedor'}
+const labels={express:'Vistoria Express',cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',busca:'CarHunter',vendedor:'Autorização do vendedor'}
 const br=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const roleName={buyer:'Comprador',seller:'Vendedor',company:'INSPECAR'}
 const keyRE=/^[A-Za-z0-9_-]{43}$/
@@ -109,7 +109,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  const next=c=>c.verified?null:c.kind==='vendedor'?doc(c.id,'seller')?null:'seller':!doc(c.id,'buyer')?'buyer':!doc(c.id,'company')?'company':null
  const summary=(c,me,owner)=>({...digital.details(c,me,owner),id:c.id,target:c.target,kind:c.kind,title:labels[c.kind],role:role(c,me,owner),verified:!!c.verified,next:next(c),created:c.created,documents:files(c.id),...(owner?{delivery:c.kind==='vendedor'?delivery(c):undefined,quote:JSON.parse(c.quote),version:c.version}:{} )})
  const contractForVisit=v=>v.caseId?by(v.caseId,'busca'):by(v.id,v.service)
- const visitState=v=>{const a=contractForVisit(v),s=by(v.id,'vendedor');return {exists:!!(a||s),ready:!!a?.verified&&!!s?.verified&&digital.ready(v,a,s),buyer:a?.id||null,seller:s?.id||null}}
+ const visitState=v=>{const a=contractForVisit(v),s=by(v.id,'vendedor');return {exists:!!(a||s),ready:!!a?.verified&&(!!s?.verified||digital.own(a))&&digital.ready(v,a,s),buyer:a?.id||null,seller:s?.id||null}}
  // Only returned in owner and assigned inspector views. Pending URLs live in the encrypted vault.
  function delivery(s){
   if(!s)return null
@@ -183,13 +183,29 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  function storeFile(c,stage,b,actor){const id=uid(),storage=uid();vault.fileWrite(storage,b);run('INSERT INTO contract_files_v3 VALUES(?,?,?,?,?,?,?)',id,c,stage,storage,sha(b),actor,now());return sha(b)}
  const approvedTemplate=(kind,vars,quote)=>{
   let text=templates[kind].body
+  if(kind==='express')text=text.replace('[preço atual]',br(quote.price))
+  if(quote.purpose&&kind!=='vendedor'){
+   const ownerTerms='O contratante declara ser o proprietário do veículo e autoriza a INSPECAR a executar os procedimentos da modalidade contratada, incluindo o acesso ao veículo, fotografias e gravação da avaliação. Disponibilizará as chaves e a documentação e informará os defeitos e reparos conhecidos.'+
+    (kind==='completa'?' Autoriza o uso do scanner e o teste de rodagem em condições seguras e legais. A retirada das velas depende de autorização específica e viabilidade técnica.':kind==='express'?' Autoriza a verificação básica de funcionamento e deslocamento em condições seguras e legais.':'')
+   text=text.replace(', quilometragem informada pelo vendedor [km]. Vendedor/loja: [nome e contato].','. Veículo próprio. Finalidade — '+quote.purpose+'.')
+    .replace(/O cliente fornecerá[^\n]+/,'O contratante fornecerá dados corretos, pagará nos prazos acordados e avisará alterações e cancelamentos com antecedência.')
+    .replace(/O vendedor deverá[^\n]+/,ownerTerms)
+    .replace(/Quando o vendedor não comparecer[^.]+\. /,'')
+    .replace(', a autorização assinada da loja ou vendedor','')
+    .replace('independente do vendedor','independente').replaceAll('do vendedor','do proprietário').replaceAll('o vendedor','o proprietário')
+    .replace('Garantia e decisão de compra','Garantia e alcance da avaliação').replace('A decisão final de compra cabe ao contratante. ','')
+   if(quote.purpose==='Pós-compra')text+='\nA avaliação registra o estado observado na data da inspeção. A existência anterior de defeitos depende de evidências técnicas.'
+  }
+  if(kind==='vendedor'&&quote.service==='express'){
+   text=text.replace(/Pequenas desmontagens[^\n]+/,'Na Express, a autorização se limita à inspeção visual e funcional básica, incluindo deslocamento em condições seguras e legais, sem desmontagem.')
+  }
   const fee=quote.fee?'Custos operacionais + deslocamento':'Deslocamento'
   const condition=quote.fee
    ?fee+' de '+br(quote.fee)+' por vistoria, '+(kind==='busca'?'cobrados a cada atendimento, sem acréscimo na contratação inicial do pacote.':'pagos na reserva junto com o sinal. Essa taxa não será cobrada novamente no saldo.')
    :'A taxa de deslocamento de ida e volta será cobrada separadamente do valor do serviço e informada previamente ao contratante.'
   text=text.replaceAll('[taxa de atendimento]',fee).replaceAll('[condição da taxa]',condition)
   text=text.replaceAll('R$ 349,90',br(quote.price??34990)).replaceAll('R$ 1.489,90',br(quote.price??148990)).replaceAll('R$ 889,00',br(kind==='busca'?quote.mechanical:quote.price??88900))
-  if(kind==='cautelar'||kind==='completa'){
+  if(['cautelar','completa','express'].includes(kind)){
    const values=[quote.price,quote.credit,8000,quote.travel,quote.price-8000-quote.credit]
    let i=0;text=text.replace(/\[valor\]/g,()=>br(values[i++]??0))
   }
@@ -200,6 +216,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
  function generate(b,me){
   const target=field(b,'target','vistoria ou busca',80),kind=field(b,'kind','modalidade',15)
   check(['visit','case'].includes(kind),'Escolha a modalidade')
+  check(!one('SELECT 1 FROM internal_visits WHERE visit=?',target),'A vistoria Avulsa é de uso interno.',409)
   check(!digital.target(target),'Use o fluxo digital para este atendimento.',409)
   const v=kind==='visit'?one('SELECT * FROM visits WHERE id=?',target):null
   const c=kind==='case'?one('SELECT * FROM cases WHERE id=?',target):v?.caseId?one('SELECT * FROM cases WHERE id=?',v.caseId):null

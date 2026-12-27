@@ -43,6 +43,9 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  // Substitui apenas os rascunhos iniciais, preservando modelos editados e laudos congelados.
  const approved=JSON.parse(readFileSync(new URL('./checklists.json',import.meta.url),'utf8'))
  const items=obj=>Object.entries(obj).flatMap(([category,list])=>list.map(item=>category+' | '+item))
+ run('INSERT OR IGNORE INTO inspection_templates VALUES(?,?,1,1)','express',items(approved.express).join('\n'))
+ const internal=id=>one('SELECT * FROM internal_visits WHERE visit=?',id)
+ const purpose=id=>JSON.parse(one('SELECT offer FROM intake WHERE id=?',id)?.offer||'{}').purpose
  const approvedBasic=items(approved.cautelar)
  const approvedMechanical=[...approvedBasic,...items(approved.completa)]
  for(const [k,body] of [['cautelar',approvedBasic.join('\n')],['completa',approvedMechanical.join('\n')]])run('UPDATE inspection_templates SET body=?,approved=1,version=2 WHERE kind=? AND version=1 AND approved=0',body,k)
@@ -57,23 +60,23 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  const visit=id=>one('SELECT * FROM visits WHERE id=?',id)
  const template=k=>one('SELECT * FROM inspection_templates WHERE kind=?',k)
  const prepare=id=>run('INSERT OR IGNORE INTO inspection_jobs(visit,created) VALUES(?,?)',id,Date.now())
- const ready=id=>{const v=visit(id),j=job(id),c=v?contracts.visitState(v):{exists:false};return j?.contract?!!(j.verified&&JSON.parse(j.required).every(k=>one('SELECT 1 FROM inspection_documents WHERE visit=? AND kind=?',id,k))):c.ready}
+ const ready=id=>{if(internal(id))return true;const v=visit(id),j=job(id),c=v?contracts.visitState(v):{exists:false};return j?.contract?!!(j.verified&&JSON.parse(j.required).every(k=>one('SELECT 1 FROM inspection_documents WHERE visit=? AND kind=?',id,k))):c.ready}
  const clientData=id=>{const j=job(id),r=report(id),v=visit(id);return {contract:!!j?.contract,verified:ready(id),signed:!!one("SELECT 1 FROM inspection_documents WHERE visit=? AND kind='signed'",id),video:v?.status==='Liberada'&&r?.status==='finished'?r.video:'',reportStatus:r?stateNames[r.status]:null}}
  function youtube(value){if(!value)return '';let u;try{u=new URL(value)}catch{check(false,'Link do YouTube inválido')}check(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['youtube.com','www.youtube.com','youtu.be','m.youtube.com'].includes(u.hostname),'Use um link HTTPS de vídeo do YouTube')
  const id=u.hostname==='youtu.be'?u.pathname.slice(1):u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:shorts|live)\/([\w-]+)$/)?.[1];check(/^[\w-]{11}$/.test(id||''),'Informe o link de um vídeo específico');return 'https://www.youtube.com/watch?v='+id}
  function getCheck(t){const a=t.body.split('\n').map(x=>x.trim()).filter(Boolean);check(a.length>0&&a.length<=700&&a.every(x=>x.length<=180&&x.includes('|')&&x.split('|').every(y=>y.trim()))&&new Set(a).size===a.length,'Use uma linha por item: Categoria | Item (até 700)');return a}
- function canWork(id,me,owner){const v=visit(id),j=job(id);check(v&&(owner||(me?.role==='inspector'&&j?.assignee===me.email)),'Vistoria não encontrada',404);return v}
+ function canWork(id,me,owner){const v=visit(id),j=job(id);check(v&&(owner||(!internal(id)&&me?.role==='inspector'&&j?.assignee===me.email)),'Vistoria não encontrada',404);return v}
  function canOwner(owner){check(owner,'Somente o proprietário',404)}
  const summary=id=>{const j=job(id),r=report(id);return {assignee:j?.assignee||'',newContracts:contracts.visitState(visit(id)),contract:!!j?.contract,verified:ready(id),required:j?.required?JSON.parse(j.required):[],documents:all('SELECT kind,hash,uploaded,actor FROM inspection_documents WHERE visit=?',id),report:r?{...r,checklist:JSON.parse(r.checklist),answers:JSON.parse(r.answers)}:null}}
- const detail=(id,owner)=>{const x=summary(id);x.digital=contracts.digitalTarget(id);x.delivery=contracts.staffDelivery(id);if(!owner){delete x.documents;delete x.required}return x}
+ const detail=(id,owner)=>{const x=summary(id);x.digital=!!internal(id)||contracts.digitalTarget(id);if(internal(id))x.client=JSON.parse(internal(id).customer).name||'Avulsa';x.delivery=contracts.staffDelivery(id);if(!owner){delete x.documents;delete x.required}return x}
  const upload=async q=>{let n=0;const a=[];for await(const c of q){n+=c.length;check(n<=10*1024*1024,'Arquivo de até 10 MB');a.push(c)}const b=Buffer.concat(a);check(b.subarray(0,5).toString()==='%PDF-'&&b.subarray(-2048).includes(Buffer.from('%%EOF')),'Envie o PDF digital original');return b}
  function download(r,buf,name,inline=false){r.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(inline?'inline':'attachment')+'; filename="'+name+'.pdf"','Content-Length':buf.length,'Cache-Control':'no-store'});r.end(buf)}
  async function handle({q,r,url,path,post,me,owner,send,active}){
  const actor=owner?ownerEmail:me?.email
  if(path==='/api/laudos/data'&&!post){
   check(owner||me?.role==='inspector','Página não encontrada',404)
-  const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all("SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? AND NOT EXISTS(SELECT 1 FROM structured_reports sr WHERE sr.visit=v.id AND sr.status='deleted') ORDER BY day DESC",actor)
-  return send({owner,visits:rows.map(v=>({...v,pdfId:v.report||null,...detail(v.id,owner)})),...(owner?{staff:all('SELECT * FROM inspector_roles ORDER BY name'),templates:all('SELECT * FROM inspection_templates'),audit:all('SELECT * FROM inspection_audit ORDER BY at DESC LIMIT 150'),docNames}: {})})
+  const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all("SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? AND NOT EXISTS(SELECT 1 FROM internal_visits iv WHERE iv.visit=v.id) AND NOT EXISTS(SELECT 1 FROM structured_reports sr WHERE sr.visit=v.id AND sr.status='deleted') ORDER BY day DESC",actor)
+  return send({owner,visits:rows.map(v=>({...v,pdfId:v.report||null,...detail(v.id,owner)})),...(owner?{staff:all('SELECT * FROM inspector_roles ORDER BY name'),templates:all("SELECT * FROM inspection_templates WHERE kind!='express'"),audit:all('SELECT * FROM inspection_audit ORDER BY at DESC LIMIT 150'),docNames}: {})})
  }
  if(path==='/api/laudos/modelos'){
   check(active()&&(owner||(me?.role==='inspector'&&isStaff(actor))),'Acesso indisponível',404)
@@ -164,6 +167,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   run('UPDATE inspection_templates SET body=?,approved=?,version=version+1 WHERE kind=?',body,Number(b.approved===true),b.kind);audit(null,actor,'modelo atualizado',b.kind);return send({})
  }
  const id=txt(b.id,80),v=canWork(id,me,owner),j=job(id),current=report(id)
+ if(internal(id))check(owner&&['start','save','finish','delete'].includes(path.split('/').pop()),'Acesso indisponível',404)
  if(path==='/api/laudos/seller-invite')return send(contracts.resend(id,me.id))
  if(path==='/api/laudos/assign'){
   canOwner(owner);check(v.status==='Agendada'&&!current,'Atribuição bloqueada após início');const email=b.email?txt(b.email).toLowerCase():'';check(!email||isStaff(email),'Avaliador não autorizado');prepare(id);run('UPDATE inspection_jobs SET assignee=? WHERE visit=?',email,id);audit(id,actor,'atribuição',email||'Proprietário');return send({})
@@ -213,7 +217,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(Object.keys(answers).length===checklist.length&&vehicle&&km&&conclusion&&notes,'Preencha todos os itens, identificação, quilometragem, conclusão e observações')
   if(conclusion==='Aprovado')check(!Object.values(answers).some(a=>['Reprovado','Não verificado','Atenção'].includes(a.status)),'Revise a conclusão: há itens com ressalvas ou não verificados')
   const author=one('SELECT name FROM inspector_roles WHERE email=?',current.author)?.name||'Neto'
-  const file=uid(),bytes=renderReport({id,plate:v.plate,day:v.day,service:v.service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos:evidence.photos,version:current.template_version,client:one('SELECT name FROM users WHERE id=?',v.user)?.name})
+  const file=uid(),bytes=renderReport({id,plate:v.plate,day:v.day,service:v.service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos:evidence.photos,version:current.template_version,purpose:purpose(id),internal:!!internal(id),client:internal(id)?JSON.parse(internal(id).customer).name:one('SELECT name FROM users WHERE id=?',v.user)?.name})
   const filePath=join(folder,file);vault.fileWrite(file,bytes)
   try{maps.save(id,[],atomic,()=>{evidence.commit();run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}evidence.clean();return send({})
  }

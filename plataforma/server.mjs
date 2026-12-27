@@ -40,7 +40,10 @@ CREATE INDEX IF NOT EXISTS orders_user ON orders(user,status);`)
 db.exec('CREATE TABLE IF NOT EXISTS store_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
 run('INSERT OR IGNORE INTO store_settings VALUES(1,0)')
 const storeEnabled=()=>one('SELECT enabled FROM store_settings WHERE id=1')?.enabled===1
+db.exec('CREATE TABLE IF NOT EXISTS internal_visits(visit TEXT PRIMARY KEY REFERENCES visits(id), vehicle TEXT NOT NULL, customer TEXT NOT NULL)')
+const privateVisit=id=>one('SELECT * FROM internal_visits WHERE visit=?',id)
 const defaults=[
+ ['express','Vistoria Express',19990,'base'],
  ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',499,'ebook'],['app','App INSPEC',1990,'app']]
 for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
 const salt=()=>randomBytes(24).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
@@ -64,20 +67,20 @@ const laudos=createLaudos({db,run,one,all,check,txt,folder,read:(q,maps=false)=>
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
 const customer=id=>{check(one("SELECT id FROM users WHERE id=? AND role='client'",id),'Escolha um cliente cadastrado');return id}
 const getOrder=id=>one('SELECT * FROM orders WHERE id=?',id)
-const outside=kind=>['sinal','saldo','deslocamento','busca'].includes(kind)
+const outside=kind=>['avulsa','sinal','saldo','deslocamento','busca'].includes(kind)
 // This operation never starts a charge. The orders row is the only source of revenue.
 function recordReceipt(ctx,b,user,ref,kind,label,value,plate='',agreement=null){
  const {actor,session,path}=ctx
  check(actor.role==='admin'&&actor.email===ownerEmail,'Acesso restrito',403)
- check((b.preview===true||b.confirmed===true)&&['pix','maquineta'].includes(b.method),'Confira o recebimento e escolha Pix ou maquineta.')
+ check((b.preview===true||b.confirmed===true)&&(kind==='avulsa'?typeof b.method==='string'&&Object.hasOwn(internalMethods,b.method):['pix','maquineta'].includes(b.method)),'Confira o recebimento e escolha Pix ou maquineta.')
  check(outside(kind)&&money(value)>0,'Valor de serviço inválido.')
- const at=Date.now(),method=b.method==='pix'?'Pix':'Maquineta'
+ const at=Date.now(),method=kind==='avulsa'?internalMethods[b.method]:b.method==='pix'?'Pix':'Maquineta'
  // The review is held on the server session. The browser never selects the amount to post.
- const stage={sinal:'Confirmação do agendamento e taxa',saldo:'Saldo da vistoria',busca:'CarHunter',deslocamento:'Taxa da vistoria CarHunter'}[kind]
+ const stage={avulsa:'Vistoria Avulsa',sinal:'Confirmação do agendamento e taxa',saldo:'Saldo da vistoria',busca:'CarHunter',deslocamento:'Taxa da vistoria CarHunter'}[kind]
  const contract=path==='/admin/receipt'?one('SELECT meta FROM digital_docs WHERE id=?',b.id):null
- const name=(contract&&JSON.parse(contract.meta).name)||one('SELECT name FROM users WHERE id=?',user)?.name
+ const name=ctx.internalName||(contract&&JSON.parse(contract.meta).name)||one('SELECT name FROM users WHERE id=?',user)?.name
  const details={stage,method,value,plate,ref,name}
- const fingerprint=digest(JSON.stringify([path,actor.id,user,b.id,kind,label,details,agreement]))
+ const fingerprint=digest(JSON.stringify([path,actor.id,user,b.id,kind,label,details,agreement,ctx.snapshot]))
  if(b.preview===true){
   const token=salt()
   session.receiptReview={hash:digest(token),fingerprint,until:Math.min(session.until,at+120000)}
@@ -93,6 +96,7 @@ function recordReceipt(ctx,b,user,ref,kind,label,value,plate='',agreement=null){
   check(!previous.some(o=>o.paid)&&!one('SELECT 1 FROM receipts WHERE ref=? AND kind=?',ref,kind),'Este pagamento já foi contabilizado. Atualize a página.',409)
   const old=previous[0]
   check(previous.length<=1&&(!old||(old.user===user&&old.value===value)),'Confira a cobrança anterior antes de prosseguir.',409)
+  if(ctx.insert)ctx.insert()
   if(agreement)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',...agreement,at)
   const id=old?.id||uid()
   if(old)run("UPDATE orders SET paid=?,status='pago',pix=NULL WHERE id=? AND paid IS NULL",at,id)
@@ -101,6 +105,50 @@ function recordReceipt(ctx,b,user,ref,kind,label,value,plate='',agreement=null){
   db.exec('COMMIT')
   return {id,value,paid:at,method}
  }catch(e){db.exec('ROLLBACK');throw e}
+}
+const internalMethods={pix:'Pix',maquineta:'Cartão',cash:'Dinheiro',mixed:'Pagamento combinado'}
+import {cpf,whatsapp} from './digital.mjs'
+function internalVisit(ctx,b){
+ const id=txt(b.id,36)
+ check(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id),'Identificador inválido')
+ if(ctx.path==='/admin/avulsa/receive'){
+  const entry=privateVisit(id),order=one("SELECT * FROM orders WHERE kind='avulsa' AND ref=?",id)
+  check(entry&&order&&!order.paid,'Recebimento indisponível ou já registrado.',409)
+  ctx.internalName=JSON.parse(entry.customer).name||'Uso interno'
+  return recordReceipt(ctx,b,order.user,id,'avulsa',order.label,order.value,order.plate)
+ }
+ check(!one('SELECT id FROM visits WHERE id=?',id)&&!contracts.digitalTarget(id),'Vistoria já cadastrada. Atualize a lista.',409)
+ const service=b.service,number=plate(b.plate),vehicle=txt(b.vehicle,150),notes=b.notes?txt(b.notes,1200):''
+ check(['cautelar','completa','express'].includes(service),'Serviço inválido')
+ const customer={}
+ if(b.customer){
+  customer.name=txt(b.customer.name,150)
+  customer.phone=whatsapp(b.customer.phone)
+  check(/^\d{10,11}$/.test(customer.phone),'Informe o WhatsApp com DDD.')
+  if(b.customer.cpf){check(cpf(b.customer.cpf),'CPF inválido');customer.cpf=txt(b.customer.cpf,18)}
+  if(b.customer.email){customer.email=txt(b.customer.email,200);check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email),'E-mail inválido')}
+ }
+ const status=b.status,amount=money(b.value),at=Date.now()
+ check(status==='free'?amount===0:['paid','pending'].includes(status)&&amount>0,'Confira o valor da vistoria.')
+ const user=ctx.actor.id,day=new Date(at).toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
+ const label='Avulsa · '+item(service).title
+ const insert=()=>{
+  run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada','',NULL)",id,user,number,service,day,notes)
+  run('INSERT INTO internal_visits VALUES(?,?,?)',id,vehicle,JSON.stringify(customer))
+  laudos.prepare(id)
+  if(status==='pending')run("INSERT INTO orders VALUES(?,?,?,?,?,?,'pendente',?,NULL,NULL,NULL,?)",uid(),user,'avulsa',label,amount,number,at,id)
+ }
+ if(status==='paid'){
+  ctx.insert=insert
+  ctx.snapshot={customer,vehicle,notes,service}
+  ctx.internalName=customer.name||'Uso interno'
+  const result=recordReceipt(ctx,b,user,id,'avulsa',label,amount,number)
+  return b.preview?result:{id}
+ }
+ check(!b.confirmed&&!b.preview,'Situação do pagamento alterada.',409)
+ db.exec('BEGIN IMMEDIATE')
+ try{insert();db.exec('COMMIT')}catch(err){db.exec('ROLLBACK');throw err}
+ return {id}
 }
 function confirmService(ctx,b){
  const {actor}=ctx
@@ -235,7 +283,7 @@ function access(user,parent){
  return i&&(i.published&&i.price===0||one("SELECT id FROM orders WHERE user=? AND ref=? AND kind='produto' AND paid IS NOT NULL",user,parent))
 }
 function eligible(v){
- if(!v?.report||!['Realizada','Liberada'].includes(v.status))return false
+ if(!v?.report||privateVisit(v.id)||!['Realizada','Liberada'].includes(v.status))return false
  const report=laudos.report(v.id)
  if(laudos.job(v.id)||contracts.visitState(v).exists){if(report?.status!=='finished'||!laudos.ready(v.id))return false}
  if(v.caseId)return !!one("SELECT 1 FROM orders WHERE ref=? AND user=? AND kind='busca' AND paid IS NOT NULL",v.caseId,v.user)
@@ -371,7 +419,7 @@ const server=http.createServer(async(q,r)=>{
  const p=prices(),format=n=>(n/100).toLocaleString('pt-BR',{minimumFractionDigits:n%100?2:0})
  data=data.toString()
  if(!storeEnabled())data=data.replace(/<!-- STORE START -->[\s\S]*?<!-- STORE END -->/g,'')
- data=data.replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,cBalance:p.cautelar-8000,mFull:p.completa-8000,mBalance:p.completa-p.placa-8000,...p})[k]))
+ data=data.replace(/@@(\w+)@@/g,(_,k)=>format(({sum:p.completa*2,eBalance:p.express-8000,cBalance:p.cautelar-8000,mFull:p.completa-8000,mBalance:p.completa-p.placa-8000,...p})[k]))
  }
  return r.end(data)
  }
@@ -407,7 +455,7 @@ const server=http.createServer(async(q,r)=>{
  const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({internal:all("SELECT visit,json_extract(customer,'$.name') name FROM internal_visits"),pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
  const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal,r.method FROM orders o LEFT JOIN card_orders c ON c.id=o.id LEFT JOIN receipts r ON r.order_id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id).map(o=>outside(o.kind)?{...o,pix:null,cardUrl:null,cardTotal:null}:o)
@@ -415,11 +463,13 @@ const server=http.createServer(async(q,r)=>{
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
- const receiving=path==='/admin/receipt'||path==='/admin/bill'||path==='/admin/receipt/cancel'
+ const internal=['/admin/avulsa','/admin/avulsa/receive'].includes(path)
+ const receiving=internal||path==='/admin/receipt'||path==='/admin/bill'||path==='/admin/receipt/cancel'
  const ctx=receiving?{actor:me,session,path}:null
  if(receiving){
   check(owner&&sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente no painel.',403)
   check(b&&typeof b==='object'&&!Array.isArray(b),'Dados de pagamento inválidos.')
+  if(internal)return send(internalVisit(ctx,b))
   if(path==='/admin/receipt/cancel'){
    if(typeof b.token==='string'&&session.receiptReview?.hash===digest(b.token))delete session.receiptReview
    return send({ok:true})
@@ -427,7 +477,7 @@ const server=http.createServer(async(q,r)=>{
   if(path==='/admin/receipt')return send(confirmService(ctx,b))
  }
  if(catalog&&['/api/buy','/api/check'].includes(path))check(false,'Pagamentos indisponíveis. Entre em contato pelo WhatsApp.',503)
- if(path==='/admin/included-query')return send(await includedQuery(txt(b.id)))
+ if(path==='/admin/included-query'){check(!privateVisit(txt(b.id)),'Consulta indisponível',404);return send(await includedQuery(txt(b.id)))}
  if(path==='/admin/store'){
  check(owner,'Acesso restrito',403)
  check(typeof b.enabled==='boolean','Estado da loja inválido')
@@ -489,7 +539,7 @@ const server=http.createServer(async(q,r)=>{
  check(i||['course','ebook','service'].includes(kind))
  const value=b.price===null&&!['base','placa'].includes(kind)&&id!=='placa'?null:money(b.price)
  const p={...prices(),[id]:value}
- check(p.sinal>0&&p.placa>0&&p.busca>0&&Math.min(p.completa,p.cautelar)>p.sinal+p.placa,'Confira preços, sinal e consulta')
+ check(p.sinal>0&&p.placa>0&&p.busca>0&&p.express>8000&&Math.min(p.completa,p.cautelar)>p.sinal+p.placa,'Confira preços, sinal e consulta')
  run('INSERT OR REPLACE INTO items VALUES(?,?,?,?,?)',id,kind==='base'||id==='placa'?i.title:txt(b.title,90),value,kind,kind==='base'||id==='placa'||b.published?1:0)
  return send({id})
  }

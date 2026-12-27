@@ -30,13 +30,14 @@
    ...(!v.caseVisit?[[p.final,'Saldo pago','Pagamento do saldo restante',p.final?when(p.final):v.money?money(v.money.balance):'',done&&!v.inspector&&!p.final?act('money',v.owner?'Registrar saldo':'Ver saldo'):'']]:[]),
    [p.released,'Laudo entregue','Entrega do laudo',p.released?'Disponível na conta do cliente.':done&&p.final?'Aguardando liberação pela INSPECAR.':'',p.canRelease?act('release','Liberar laudo ao cliente'):p.released&&v.buyer?act('report','Acessar laudo'):'']
   ]
-  const count=items.filter(x=>x[0]).length
+  const count=items.filter((x,i)=>x[0]&&(!v.purpose||i!==2)).length,total=items.length-(v.purpose?1:0)
   const targets=['car','docs','seller','money','car','report','report',...(!v.caseVisit?['money']:[]),'report']
   const line=items.map(([ok,yes,no,info,action],i)=>{
+   if(v.purpose&&i===2)return ''
    const active=!ok&&!p.deleted&&(i===1&&!pending||(i===2&&p.client)||(i===3&&docs)||i===5&&p.ready||i===6&&p.started||i===7&&done||i===items.length-1&&done&&p.final)
-   return `<li class="step ${ok?'done':active?'active':''} ${ok&&items[i+1]?.[0]?'connected':''}"><i aria-hidden="true">${ok?'✓':i+1}</i>${v.buyer?`<button type="button" class="jump" data-act="${targets[i]}" aria-controls="${targets[i]}">${ok?yes:no}<span aria-hidden="true"> ›</span></button>`:`<b>${ok?yes:no}</b>`}${info?`<small>${safe(info)}</small>`:''}${i===1&&p.client&&!p.company&&v.owner?act('docs','Assinar pela INSPECAR'):''}${action}</li>`
+   return `<li class="step ${ok?'done':active?'active':''} ${ok&&items[i+(v.purpose&&i===1?2:1)]?'connected':''}"><i aria-hidden="true">${ok?'✓':i+1-(v.purpose&&i>2?1:0)}</i>${v.buyer?`<button type="button" class="jump" data-act="${targets[i]}" aria-controls="${targets[i]}">${ok?yes:no}<span aria-hidden="true"> ›</span></button>`:`<b>${ok?yes:no}</b>`}${info?`<small>${safe(info)}</small>`:''}${i===1&&p.client&&!p.company&&v.owner?act('docs','Assinar pela INSPECAR'):''}${action}</li>`
   }).join('')
-  return `<section class="timeline"><div class="bar"><h2>${v.buyer?'Sua vistoria':'Andamento da vistoria'}</h2><b>${count} de ${items.length}</b></div><progress value="${count}" max="${items.length}" aria-label="Etapas concluídas"></progress><small>${p.released?'Serviço concluído':p.deleted?'Laudo excluído':pending?'Aguardando preenchimento pelo cliente':p.started&&!done?'Vistoria em andamento':p.ready&&!p.started?'Pronta para iniciar':!p.client?'Aguardando assinatura do cliente':!seller?'Aguardando assinatura do vendedor':!docs?'Aguardando assinatura da INSPECAR':!paid?'Aguardando pagamento inicial':!p.final?'Aguardando pagamento do saldo':'Aguardando entrega do laudo'}</small>${v.buyer?'<p class="tip">Toque em uma etapa para ver os detalhes. Atualização automática a cada 15 segundos.</p>':''}<ol>${line}</ol></section>`
+  return `<section class="timeline"><div class="bar"><h2>${v.buyer?'Sua vistoria':'Andamento da vistoria'}</h2><b>${count} de ${total}</b></div><progress value="${count}" max="${total}" aria-label="Etapas concluídas"></progress><small>${p.released?'Serviço concluído':p.deleted?'Laudo excluído':pending?'Aguardando preenchimento pelo cliente':p.started&&!done?'Vistoria em andamento':p.ready&&!p.started?'Pronta para iniciar':!p.client?'Aguardando assinatura do cliente':!v.purpose&&!seller?'Aguardando assinatura do vendedor':!docs?'Aguardando assinatura da INSPECAR':!paid?'Aguardando pagamento inicial':!p.final?'Aguardando pagamento do saldo':'Aguardando entrega do laudo'}</small>${v.buyer?'<p class="tip">Toque em uma etapa para ver os detalhes. Atualização automática a cada 15 segundos.</p>':''}<ol>${line}</ol></section>`
  }
  function share(){
   if(!v.url)return '<p>Link anterior à atualização. Use o endereço enviado na conversa original.</p>'
@@ -47,11 +48,11 @@
  function documents(){
   const p=v.progress,c=v.agreement
   const buttons=(key,xs)=>xs.map(x=>pdf(key,x,names[x]==='Relatório de validação'?'Evidências':names[x])).join('')
-  return row('Cliente',when(p.client)||'Pendente')+row('INSPECAR',when(p.company)||'Pendente')+row('Vendedor',when(p.seller)||'Pendente')+
+  return row('Cliente',when(p.client)||'Pendente')+row('INSPECAR',when(p.company)||'Pendente')+(v.purpose?'':row('Vendedor',when(p.seller)||'Pendente'))+
    `<div class="actions">${buttons(v.contractId,v.contractFiles)}</div>`+
-   (v.owner?`<h3>Autorização do vendedor</h3><div class="actions">${buttons(v.sellerId,v.sellerFiles)}</div>`:'')+
+   (v.owner&&!v.purpose?`<h3>Autorização do vendedor</h3><div class="actions">${buttons(v.sellerId,v.sellerFiles)}</div>`:'')+
    (c?`<h3>Contrato de prestação de serviços</h3><div class="document" tabindex="0">${safe(c.body)}</div>`:'')+
-   (c?.sign?`<form id="sign-form">${field('name','Nome completo de quem assina','text',v.buyer?v.customer.name:'',v.buyer?'readonly':'')}${field('cpf','CPF de quem assina','text','','inputmode="numeric"')}<label class="sig-check"><input name="accept" type="checkbox" required><span>${safe(c.consent)}</span></label><a href="/politica-de-privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a><button>Assinar eletronicamente</button></form>`:'')
+   (c?.sign?`<form id="sign-form">${field('name','Nome completo de quem assina','text',v.buyer?v.customer.name:'',v.buyer?'readonly':'')}${field('cpf','CPF de quem assina','text','','inputmode="numeric"')}${c.plugs?'<label class="sig-check"><input type="checkbox" name="plugs"><span>Autorizo a retirada das velas para endoscopia apenas se houver condições técnicas seguras.</span></label>':''}<label class="sig-check"><input name="accept"  type="checkbox" required><span>${safe(c.consent)}</span></label><a href="/politica-de-privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a><button>Assinar eletronicamente</button></form>`:'')
  }
  const whatsapp=(title,text,style)=>link('https://wa.me/5581920085098?text='+encodeURIComponent(text),title,style)
  const help=()=>whatsapp('Está com dúvidas? Fale no WhatsApp','Olá, INSPECAR! Tenho uma dúvida sobre a vistoria '+id.slice(0,8)+'.','secondary visit-help')
@@ -103,13 +104,13 @@
  function report(){
   const p=v.progress,r=v.report
   if(v.buyer)return v.file?`<div class="actions">${link('/file/'+v.file,'Baixar laudo em PDF','')}${v.video?link(v.video,'Assistir à vistoria'):''}</div>`:'<p>O laudo será liberado após o avaliador finalizar a vistoria, a confirmação do pagamento integral e a liberação pela INSPECAR.</p>'
-  if(!r)return p.ready?act('start','Iniciar vistoria'):'<p>Para iniciar, são necessárias as assinaturas do cliente, da INSPECAR e do vendedor, além do pagamento inicial.</p>'
+  if(!r)return p.ready?act('start','Iniciar vistoria'):'<p>Para iniciar, são necessárias as assinaturas do cliente, da INSPECAR'+(v.purpose?', ':' e do vendedor, ')+'além do pagamento inicial.</p>'
   if(p.deleted)return '<p>Laudo excluído.</p>'
   const remove=v.owner?`<details><summary>Excluir laudo</summary><form id="remove">${field('reason','Motivo da exclusão')}<button class="secondary">Excluir laudo</button></form></details>`:''
-  if(p.finished)return row('Parecer',r.conclusion)+`<p>${safe(r.notes)}</p>`+(r.canSee?link('/api/laudos/pdf?id='+id,'Baixar laudo em PDF')+'<div data-photos></div>'+`<form id="video">${field('video','Vídeo no YouTube','url',r.video)}<button class="secondary">Vincular vídeo</button></form>`:'')+(p.canRelease?act('release','Liberar laudo ao cliente'):'')+remove
+  if(p.finished)return row('Parecer',r.conclusion)+`<p>${safe(r.notes)}</p>`+(r.canSee?link('/api/laudos/pdf?id='+id,'Baixar laudo em PDF')+'<div data-photos></div>'+(v.internal?'':`<form id="video">${field('video','Vídeo no YouTube','url',r.video)}<button class="secondary">Vincular vídeo</button></form>`):'')+(p.canRelease?act('release','Liberar laudo ao cliente'):'')+remove
   if(!r.editable)return '<p>Em elaboração por outro avaliador.</p>'
   return `<form id="checklistForm"><b>Checklist v${r.template_version} · ${Object.keys(r.answers).length} de ${r.checklist.length} salvos</b>
-    ${field('vehicle','Veículo completo','text',r.vehicle||v.vehicle)}${field('km','Quilometragem informada','text',r.km||v.seller.km)}
+    ${field('vehicle','Veículo completo','text',r.vehicle||v.vehicle)}${field('km','Quilometragem informada','text',r.km||v.seller?.km||'')}
     ${r.checklist.map((item,i)=>{
      const a=r.answers[i]||{}
      return `<div class="check"><label>${i+1}. ${safe(item)}<select name="status_${i}" required>${options(['OK','Atenção','Reprovado','Não aplicável','Não verificado'],a.status)}</select></label><label>Observação<input name="note_${i}" maxlength="500" value="${safe(a.note)}" placeholder="Obrigatória em exceções"></label></div>`
@@ -125,6 +126,17 @@
   back.href=v.owner?'/admin?aba=visitas':v.inspector?'/laudos':'/?minhas=vistorias'
   back.textContent=v.buyer?'Minhas vistorias':'Vistorias'
   const heading=`<div class="eyebrow">${v.buyer?'Minha vistoria':'Gestão da vistoria'} · #${safe(id.slice(0,8))}</div><h1>${safe(v.vehicle||service)}</h1>${v.plate?`<span class="plate">${safe(v.plate)}</span> ${service}`:''}`
+  if(v.internal){
+   const o=v.order,c=v.customer
+   const finance=!o?'<p>Sem cobrança</p>':row(o.paid?'Recebido':'A receber',money(o.value))+(o.paid?row('Pagamento',o.method):`<form id="internal-payment"><label>Forma de pagamento<select required name="method"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Cartão</option><option value="cash">Dinheiro</option><option value="mixed">Pagamento combinado</option></select></label><button>Confirmar recebimento</button></form>`)
+   root.innerHTML=heading+'<p>Vistoria Avulsa · Uso interno · '+fmt(v.day)+'</p>'+
+    (c.name?section('client','Dados do cliente',row('Nome',c.name)+row('WhatsApp',c.phone)+(c.cpf?row('CPF',c.cpf):'')+(c.email?row('E-mail',c.email):'')):'')+
+    (v.notes?section('car','Observações internas','<p>'+safe(v.notes)+'</p>'):'')+section('money','Financeiro',finance)+section('report','Checklist e laudo',report())
+   if($('checklistForm'))installBodyMap($('checklistForm'),id,v.report.revision,api)
+   if(root.querySelector('[data-photos]'))showReportPhotos(root.querySelector('[data-photos]'),id,api)
+   for(const k of (keep?opened:['report']))if($(k))$(k).open=true
+   return
+  }
   const person=v.customer
   const info=(label,value)=>`<div><small>${label}</small><b>${safe(value||'A confirmar')}</b></div>`
   const overview=`<div class="overview">${info('Cliente',person?.name||v.email)}${info('Vistoriador',v.assignee)}${info('Agendamento',fmt(v.day))}${info('Local',v.place)}</div>`
@@ -137,10 +149,10 @@
    blocks=section('client','Dados do cliente',row('Nome',person.name)+row('WhatsApp',person.phone)+(v.inspector?'':row('CPF',person.cpf)+row('E-mail',person.email)))+
     section('car','Veículo e atendimento',row('Veículo',v.vehicle)+row('Placa',v.plate)+row('Combustível',v.fuel)+row('Local',v.place)+row('Data',fmt(v.day))+assign+
       (v.owner&&v.service==='completa'&&p.ready?act('lookup','Consultar ou ver histórico pela placa','secondary')+'<div id="lookup"></div>':''))+
-    section('seller','Dados do vendedor',row('WhatsApp',v.seller.phone)+(v.seller.name?row('Nome',v.seller.name):'')+(v.seller.document?row('CPF/CNPJ',v.seller.document):'')+(v.seller.km?row('Quilometragem',v.seller.km+' km'):'')+row('Autorização',p.seller?'Assinada':'Pendente'))+
+    (v.purpose?'':section('seller','Dados do vendedor',row('WhatsApp',v.seller.phone)+(v.seller.name?row('Nome',v.seller.name):'')+(v.seller.document?row('CPF/CNPJ',v.seller.document):'')+(v.seller.km?row('Quilometragem',v.seller.km+' km'):'')+row('Autorização',p.seller?'Assinada':'Pendente')))+
     section('docs','Contratos e assinaturas',documents())+section('money','Financeiro',finance())+(v.buyer?help():'')+section('report',v.buyer?'Laudo da vistoria':'Checklist e laudo',report())
   }
-  root.innerHTML=heading+overview+`<div class="layout">${steps()}<div class="blocks">${blocks}</div></div>`
+  root.innerHTML=heading+(v.purpose?'<p>Veículo próprio · '+safe(v.purpose)+'</p>':'')+(v.buyer&&p.client&&!v.caseVisit?signedNotice():'')+overview+`<div class="layout">${steps()}<div class="blocks">${blocks}</div></div>`
   if(root.querySelector('[data-photos]'))showReportPhotos(root.querySelector('[data-photos]'),id,api)
   if($('checklistForm'))installBodyMap($('checklistForm'),id,v.report.revision,api)
   for(const key of (keep?opened:[v.pending||v.agreement?.sign?'docs':v.report?.editable?'report':'money']))if($(key))$(key).open=true
@@ -173,7 +185,7 @@
   if(silent&&previous===next)return
   const keep=!!v&&!v.pending
   v=result;previous=next;dirty=false;changed.clear()
-  if(!v.buyer&&!v.pending&&typeof sellerDispatch!=='function')await new Promise((resolve,reject)=>{
+  if(!v.internal&&!v.purpose&&!v.buyer&&!v.pending&&typeof sellerDispatch!=='function')await new Promise((resolve,reject)=>{
    const s=document.createElement('script');s.src='/envio-vendedor.js?v=vendedor1';s.onload=resolve;s.onerror=()=>reject(Error('Atualize a página para carregar o envio ao vendedor.'));document.head.append(s)
   })
   render(keep)
@@ -232,11 +244,14 @@
   if(f.dataset.receipt&&[...changed].some(other=>other!==f))return message('Salve as alterações da outra seção antes de confirmar o recebimento.')
   if([...changed].some(other=>other!==f)&&!confirm('Há alterações em outra seção. Deseja descartá-las e salvar esta seção?'))return
   run(async()=>{
-   if(f.dataset.receipt){
+   if(key==='internal-payment'){
+    if(!await reviewReceipt(api,'/admin/avulsa/receive',{id,method:b.method}))return
+    try{localStorage.setItem('inspecar-receipt',String(Date.now()))}catch{}
+   }else if(f.dataset.receipt){
     const due=v.agreement.dues.find(d=>d.ref===f.dataset.receipt)
     if(!v.owner||!due||!await confirmReceipt(v.contractId,due,b.method))return
    }else if(key==='sign-form'){
-    await digital('sign',{id:v.contractId,name:b.name,cpf:b.cpf,accept:b.accept==='on',hash:v.agreement.hash})
+    await digital('sign',{id:v.contractId,name:b.name,cpf:b.cpf,plugs:b.plugs,accept:b.accept==='on',hash:v.agreement.hash})
    }else if(key==='checklistForm'){
     const action=e.submitter?.value==='finish'?'finish':'save'
     const maps=f.getMaps(action==='finish'),photos=f.getPhotos(maps,action==='finish')
@@ -251,7 +266,7 @@
    else return
    dirty=false;await refresh()
    if(key==='sign-form'){$('docs').open=false;expand('money',false);window.scrollTo(0,0)}
-   message(f.dataset.receipt?'Recebimento confirmado e contabilizado no faturamento.':key==='sign-form'?'Assinatura registrada.':'Alterações salvas.')
+   message(f.dataset.receipt||key==='internal-payment'?'Recebimento confirmado e contabilizado no faturamento.':key==='sign-form'?'Assinatura registrada.':'Alterações salvas.')
   })
  })
  $('refresh').onclick=()=>{if(discard())run(()=>refresh())}

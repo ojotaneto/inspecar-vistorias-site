@@ -32,11 +32,11 @@ function bounds(v){
  }
  return r<l?[0,0,v.w,v.h]:[l-4,t-4,r-l+9,b-t+9]
 }
-export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos,version,client}){
+export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos,version,client,purpose,internal}){
  const obj=['<< /Type /Catalog /Pages 2 0 R >>','']
  for(const name of ['Helvetica','Helvetica-Bold'])obj.push('<< /Type /Font /Subtype /Type1 /BaseFont /'+name+' /Encoding /WinAnsiEncoding >>')
  const stream=(data,props='')=>obj.push('<< '+props+' /Length '+data.length+' >>\nstream\n'+data+'\nendstream')
- const pages=[],images=new Map(),date=day.split('-').reverse().join('/'),kind=service==='cautelar'?'LAUDO CAUTELAR':'LAUDO MECÂNICO COMPLETO'
+ const pages=[],images=new Map(),date=day.split('-').reverse().join('/'),kind=service==='express'?'LAUDO EXPRESS':service==='cautelar'?'LAUDO CAUTELAR':'LAUDO MECÂNICO COMPLETO'
  let page,y
  const op=s=>page.ops.push(s)
  const rect=(x,t,w,h,c)=>op(rgb(c)+' rg '+[x,842-t-h,w,h].join(' ')+' re f')
@@ -77,7 +77,8 @@ export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,
   })
  }
  const statusColor=s=>/Reprovado/.test(s)?red:/Atenção|ressalvas/.test(s)?'#a64912':/^(OK|Aprovado)$/.test(s)?'#167455':gray
- start(vehicle,'Resumo',service==='cautelar'?'Vistoria cautelar de pré-compra':'Vistoria mecânica completa')
+ const serviceName={express:'Vistoria Express',cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa'}[service]
+ start(vehicle,'Resumo',serviceName+'  /  '+(internal?'Avulsa · Uso interno':purpose?'Veículo próprio · '+purpose:'Pré-compra'))
  ;[['PLACA',plate],['ODÔMETRO',/^\d[\d., ]*$/.test(km)?km+' km':km],['VISTORIA',date],['AVALIADOR',author]].forEach(([label,value],i)=>{
   const x=34+133*i;rect(x,167,127,50,light);text(x+8,184,label,8,gray,1);text(x+8,204,value,12,black,1,111)
  })
@@ -128,12 +129,12 @@ export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,
   })
   text(34,801,'As marcações indicam a localização aproximada de cada ocorrência.',8,gray)
  }
- const sections=['Análise estrutural','Pintura e carroceria','Pneus e rodas','Identificação e documentação','Avaliação mecânica']
+ const sections=service==='express'?['Vistoria Express']:['Análise estrutural','Pintura e carroceria','Pneus e rodas','Identificação e documentação','Avaliação mecânica']
  const groups=sections.map(()=>[])
  checklist.forEach((item,i)=>{
   const [category,...rest]=item.split('|')
-  const group=/estrutur/i.test(category)?0:/pintura|carroceria/i.test(category)?1:/pneu|roda/i.test(category)?2:/identifica|document/i.test(category)?3:4
-  groups[group].push({label:group===4||!rest.length?item:rest.join('|'),i,...answers[i]})
+  const group=service==='express'?0:/estrutur/i.test(category)?0:/pintura|carroceria/i.test(category)?1:/pneu|roda/i.test(category)?2:/identifica|document/i.test(category)?3:4
+  groups[group].push({label:service==='express'||group===4||!rest.length?item:rest.join('|'),i,...answers[i]})
  })
  groups.forEach((items,g)=>{
   if(!items.length)return
@@ -165,9 +166,9 @@ export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,
   if(y>780)finalPage()
   text(34,y,line,11);y+=16
  }
- if(y>580)finalPage()
+ if(y>535)finalPage()
  y+=27;text(34,y,'Limitações da avaliação',15,black,1)
- paragraph(34,y+24,lines('A vistoria registra as condições observadas na data da avaliação, nos componentes acessíveis e dentro do escopo contratado. Falhas intermitentes ou internas podem não se manifestar durante os testes. Consulte os itens não verificados e as justificativas no checklist.',510,10.5),10.5,15,gray)
+ paragraph(34,y+24,lines((purpose==='Pós-compra'?'Os achados não determinam, por si sós, se o defeito existia antes da compra. ':'')+(service==='express'?'A avaliação Express limita-se aos 25 itens visuais e funcionais do checklist. ':'')+'A vistoria registra as condições observadas na data da avaliação, nos componentes acessíveis e dentro do escopo contratado. Falhas intermitentes ou internas podem não se manifestar durante os testes. Consulte os itens não verificados e as justificativas no checklist.',510,10.5),10.5,15,gray)
  rect(34,717,246,1,gray);text(34,736,author,12,black,1,246);text(34,753,'Vistoriador responsável',9,gray)
  text(34,789,'Identificador do laudo   /   '+id,9,gray)
  for(let i=0;i<photos.length;i+=4){

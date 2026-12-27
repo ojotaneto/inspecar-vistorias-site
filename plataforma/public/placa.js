@@ -212,12 +212,12 @@ const empty='<p class="empty">Nenhum registro até o momento.</p>'
 function progressCard(v){
  const c=profile.contracts.find(c=>c.id===v.newContract)
  const signed=c?.documents.some(d=>d.stage==='buyer')
- const seller=c?.sellers?.find(s=>s.visit===v.id)?.signed
+ const seller=c?.purpose||c?.sellers?.find(s=>s.visit===v.id)?.signed
  const pack=c?.kind==='busca'
  const paid=kind=>profile.orders.some(o=>o.ref===v.id&&o.kind===kind&&o.paid)
  const deposit=paid(pack?'deslocamento':'sinal'),balance=paid('saldo')
  const finished=['Realizada','Liberada'].includes(v.status)
- const flags=[true,signed,seller,deposit,v.verified,!!v.reportStatus,finished,...(pack?[]:[balance]),!!v.report]
+ const flags=[true,signed,...(c?.purpose?[]:[seller]),deposit,v.verified,!!v.reportStatus,finished,...(pack?[]:[balance]),!!v.report]
  const done=flags.filter(Boolean).length
  const state=v.report?'Laudo disponível':!signed?'Aguardando sua assinatura':!seller?'Aguardando assinatura do vendedor':!c?.verified?'Aguardando assinatura da INSPECAR':!deposit?'Aguardando confirmação do pagamento inicial':finished?(balance||pack?'Aguardando entrega do laudo':'Aguardando confirmação do saldo'):v.reportStatus||'Vistoria liberada'
  return '<div class="sheet"><b>'+clean(v.plate)+' · '+clean(v.day.split('-').reverse().join('/'))+'</b><p>'+clean(state)+'</p><progress aria-label="Progresso da vistoria" max="'+flags.length+'" value="'+done+'" style="width:100%;accent-color:#e85d25"></progress><small>'+done+' de '+flags.length+' etapas concluídas</small><a class="contact" href="/vistoria?id='+encodeURIComponent(v.id)+'">Acompanhar vistoria</a></div>'

@@ -14,5 +14,42 @@
     "Rodagem": ["Aceleração e retomada","Trocas de marcha","Estabilidade direcional","Vibrações","Ruídos em movimento","Comportamento da suspensão","Funcionamento dos freios"],
     "Conforto e equipamentos": ["Ar-condicionado","Vidros elétricos","Travas elétricas","Iluminação","Multimídia","Painel de instrumentos","Retrovisores elétricos","Limpadores de para-brisa"],
     "Histórico veicular": ["Histórico veicular pela placa","Histórico de leilão","Restrições veiculares","Registros de sinistro","Histórico de proprietários e locadoras"]
+  },
+  "express": {
+    "Carroceria e estrutura": [
+      "Estado externo da carroceria",
+      "Amassados e avarias visíveis",
+      "Indícios visíveis de repintura",
+      "Alinhamento visual das peças",
+      "Longarinas dianteiras e traseiras acessíveis"
+    ],
+    "Motor": [
+      "Nível do óleo",
+      "Nível do líquido de arrefecimento",
+      "Estado superficial do motor",
+      "Vazamentos aparentes",
+      "Ruídos anormais perceptíveis",
+      "Funcionamento em marcha lenta"
+    ],
+    "Pneus e rodas": [
+      "Estado de conservação dos pneus",
+      "Desgaste irregular",
+      "Bolhas e deformações visíveis",
+      "Estado visual das rodas"
+    ],
+    "Painel de instrumentos": [
+      "Luz de injeção",
+      "Luz de airbag",
+      "Luz de ABS",
+      "Luz de pressão do óleo",
+      "Demais alertas de anomalia"
+    ],
+    "Funcionamento básico": [
+      "Partida do motor",
+      "Capacidade de deslocamento",
+      "Falhas durante a aceleração",
+      "Engate das marchas",
+      "Ruídos perceptíveis em movimento"
+    ]
   }
 }

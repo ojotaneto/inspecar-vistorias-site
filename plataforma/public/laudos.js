@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
-const labels={cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',contract:'Contrato de vistoria'}
+const labels={express:'Vistoria Express',cautelar:'Vistoria cautelar',completa:'Vistoria mecânica completa',contract:'Contrato de vistoria'}
 const statuses=['OK','Atenção','Reprovado','Não aplicável','Não verificado']
 const conclusions=['Aprovado','Aprovado com ressalvas','Reprovado','Inconclusivo']
 let data,selected=new URLSearchParams(location.search).get('vistoria')||'',tab='visits',busy=false,version=0,returnVisit='',contractDraft=null,contractSuccess=''
