@@ -1,9 +1,10 @@
 const $=s=>document.getElementById(s),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),br=n=>n==null?'Sob consulta':(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),date=t=>new Date(t).toLocaleDateString('pt-BR',{timeZone:'America/Recife'}),today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
-const names={main:'Visão geral',listings:'Veículos à venda',clients:'Clientes',visits:'Vistorias',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
+const names={main:'Visão geral',listings:'Veículos à venda',clients:'Clientes',visits:'Vistorias',models:'Cadastrar modelos',cases:'CarHunter',orders:'Faturamento',prices:'Preços',library:'Cursos e e-books'}
 const icons={
  main:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  listings:'M3 18v-6l3-7h12l3 7v6H3Zm0-7h18M6 15h2m8 0h2M5 18v2m14-2v2',
  clients:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+ models:'M3 4v10q0 4 4 4h14m-5-5 5 5-5 5',
  visits:'M5 5h14v16H5zM9 3h6v4H9zM8 14l3 3 5-6',
  cases:'M18 10A7 7 0 1 1 4 10a7 7 0 1 1 14 0Zm-2 5 6 6',
  orders:'M3 4v17h18M8 17v-5m5 5V5m5 12V9',
@@ -66,6 +67,7 @@ async function go(t=tab,id=''){
  for(const [i,key] of Object.keys(names).entries()){
   const link=$('adminNav').children[i]
   link.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[key]+'"/></svg>')
+  if(key==='models')link.classList.add('models-link')
   if(key===tab)link.setAttribute('aria-current','page')
  }
  render()
@@ -80,6 +82,7 @@ function orderTable(rows){
 async function verify(id){await req('/api/check',{id});await go(tab,selected)}
 function render(){
  const v=$('view'),paid=D.orders.filter(o=>o.paid),vis=D.visits.filter(x=>x.status!=='Agendada')
+ if(tab==='models')return VehicleModels.register(v,req)
  if(tab==='main'){
  v.innerHTML='<div class="shortcuts">'+button('Nova vistoria',"go('visits')")+button('Cadastrar veículo',"go('listings')")+'<a class="minor" href="/contratos-admin">Nova busca</a>'+'</div>'+metrics([['Recebido no mês',sum(paid.filter(o=>date(o.paid).slice(3)===date(Date.now()).slice(3)))],['Clientes',D.clients.length],['Vistorias realizadas',vis.length],['Buscas ativas',D.cases.filter(x=>!['Entregue','Cancelada'].includes(x.step)).length]])+'<h2>Últimos pagamentos e pedidos</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
  }

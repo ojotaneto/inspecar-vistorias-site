@@ -1,7 +1,8 @@
 import {randomUUID as uid,createHash} from 'node:crypto'
 import {writeFileSync,unlinkSync,readFileSync} from 'node:fs'
 import {reportPhotos} from './fotos.mjs'
-import {reportMaps,appendMaps} from './mapas.mjs'
+import {reportMaps} from './mapas.mjs'
+import {renderReport} from './relatorio.mjs'
 import {join} from 'node:path'
 
 const stateNames={open:'Em elaboração',finished:'Finalizado',deleted:'Excluído'}
@@ -11,7 +12,7 @@ const basic=[
 const mechanical=[...basic,'Motor | Nível e condição do óleo','Motor | Arrefecimento e vazamentos','Motor | Endoscopia e condição interna acessível','Motor | Ruídos anormais','Motor | Marcha lenta e funcionamento','Transmissão | Funcionamento do câmbio','Transmissão | Ruídos e vazamentos','Transmissão | Embreagem','Suspensão | Amortecedores, molas e buchas','Suspensão | Articulações e coifas','Freios | Discos, pastilhas e funcionamento','Freios | Fluido e vazamentos','Eletrônica | Scanner e módulos disponíveis','Quilometragem | Coerência entre módulos e registros','Quilometragem | Contato com concessionária quando possível','Rodagem | Teste autorizado pelo vendedor','Rodagem | Direção, retomada, vibrações e ruídos']
 const defaultTemplate='CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE VISTORIA VEICULAR\nIdentificador: {{codigo}}\nContratante: {{cliente}} — CPF: {{cpf}}\nLoja/vendedor: {{loja}} — identificação: {{documento_loja}}\nRepresentante: {{representante}} — CPF: {{cpf_representante}}\nPrestadora: {{prestadora}}\nVeículo: {{veiculo}} — placa {{placa}}\nServiço: {{servico}} — data: {{data}}\nValor e condições: {{valor}}\n\n[Inserir cláusulas aprovadas pela INSPECAR: escopo, limites, condições de pagamento, deslocamento, autorizações, uso de imagem e dados, cancelamento.]\n\nAssinaturas: contratante, representante da loja/vendedor e INSPECAR.'
 const sha=x=>createHash('sha256').update(x).digest('hex')
-function pdf(title,lines,maps=[],plate='',photos=[]){
+function pdf(title,lines){
  const normalized=s=>String(s).replace(/[\u2010-\u2015]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[^\x20-\xff\n]/g,'?')
  const wrap=s=>normalized(s).split('\n').flatMap(line=>{const chunks=[];while(line.length>86){let n=line.lastIndexOf(' ',86);if(n<20)n=86;chunks.push(line.slice(0,n));line=line.slice(n).trimStart()}chunks.push(line);return chunks})
  const words=lines.flatMap(wrap),pages=[]
@@ -22,11 +23,6 @@ function pdf(title,lines,maps=[],plate='',photos=[]){
  for(let i=0;i<pages.length;i++){const pg=obj.length+1,stream=pg+1;refs.push(pg+' 0 R')
  const content=['BT /F1 17 Tf 45 790 Td <'+hex('INSPECAR | '+title)+'> Tj ET','BT /F1 10 Tf 45 758 Td 15 TL',...pages[i].map((x,n)=>(n?'T* ':'')+'<'+hex(x)+'> Tj'),'ET','BT /F1 9 Tf 45 34 Td <'+hex('Página '+(i+1)+' de '+pages.length)+'> Tj ET'].join('\n')
  obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents '+stream+' 0 R >>','<< /Length '+Buffer.byteLength(content)+' >>\nstream\n'+content+'\nendstream')
- }
- appendMaps(maps,plate,obj,refs,hex,photos)
- if(maps.length||photos.length)for(let i=0;i<pages.length;i++){
-  const n=parseInt(refs[i]),content=obj[n].split('\nstream\n')[1].split('\nendstream')[0].replace(hex('Página '+(i+1)+' de '+pages.length),hex('Página '+(i+1)+' de '+refs.length))
-  obj[n]='<< /Length '+content.length+' >>\nstream\n'+content+'\nendstream'
  }
  obj[1]='<< /Type /Pages /Kids ['+refs.join(' ')+'] /Count '+refs.length+' >>'
  let out='%PDF-1.4\n',offsets=[0];obj.forEach((x,i)=>{offsets.push(out.length);out+=(i+1)+' 0 obj\n'+x+'\nendobj\n'})
@@ -54,6 +50,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  const audit=(visit,actor,event,detail='')=>run('INSERT INTO inspection_audit VALUES(?,?,?,?,?,?)',uid(),visit,actor,event,detail,Date.now())
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const photos=reportPhotos({db,one,all,run,check,folder,vault,atomic})
+ db.exec('CREATE TABLE IF NOT EXISTS vehicle_models(id TEXT PRIMARY KEY, name TEXT NOT NULL, meta TEXT NOT NULL)')
  const maps=reportMaps({db,run,one,folder,vault,check})
  const job=id=>one('SELECT * FROM inspection_jobs WHERE visit=?',id)
  const report=id=>one('SELECT * FROM structured_reports WHERE visit=?',id)
@@ -77,6 +74,41 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(owner||me?.role==='inspector','Página não encontrada',404)
   const rows=owner?all('SELECT v.*,u.name client FROM visits v JOIN users u ON u.id=v.user ORDER BY day DESC'):all("SELECT v.id,v.plate,v.service,v.day,v.status FROM visits v JOIN inspection_jobs j ON j.visit=v.id WHERE j.assignee=? AND NOT EXISTS(SELECT 1 FROM structured_reports sr WHERE sr.visit=v.id AND sr.status='deleted') ORDER BY day DESC",actor)
   return send({owner,visits:rows.map(v=>({...v,pdfId:v.report||null,...detail(v.id,owner)})),...(owner?{staff:all('SELECT * FROM inspector_roles ORDER BY name'),templates:all('SELECT * FROM inspection_templates'),audit:all('SELECT * FROM inspection_audit ORDER BY at DESC LIMIT 150'),docNames}: {})})
+ }
+ if(path==='/api/laudos/modelos'){
+  check(active()&&(owner||(me?.role==='inspector'&&isStaff(actor))),'Acesso indisponível',404)
+  if(post){
+   canOwner(owner)
+   const body=await read(q,true)
+   check(active(),'Sessão expirada',401)
+   const fields=['brand','model','generation','years','body']
+   const meta={}
+   for(const key of fields){
+    const value=body?.[key]
+    check(typeof value==='string'&&value.length<=60,'Dados do modelo inválidos.')
+    meta[key]=value.trim()
+   }
+   check(meta.brand&&meta.model,'Preencha a marca e o modelo.')
+   const titles=['Frente','Traseira','Lateral esquerda','Lateral direita','Superior']
+   const views=maps.validate(body.views,false)
+   check(views.length===5&&views.every((v,i)=>!v.marks.length&&v.title===titles[i]),'Envie os cinco desenhos originais sem pintura.')
+   const name=fields.map(k=>meta[k]).filter(Boolean).join(' · '),id=uid()
+   vault.fileWrite(id,Buffer.from(JSON.stringify(views)))
+   try{atomic(()=>run('INSERT INTO vehicle_models VALUES(?,?,?)',id,name,JSON.stringify(meta)))}
+   catch(error){if(!one('SELECT id FROM vehicle_models WHERE id=?',id))unlinkSync(join(folder,id));throw error}
+   return send({id,name})
+  }
+  if(!owner){
+   const id=url.searchParams.get('visit')
+   canWork(id,me,owner)
+   const current=report(id)
+   check(current?.status==='open'&&current.author===actor,'Laudo indisponível',404)
+  }
+  const model=url.searchParams.get('model')
+  if(!model)return send({models:all('SELECT id,name FROM vehicle_models ORDER BY name COLLATE NOCASE')})
+  const row=one('SELECT id FROM vehicle_models WHERE id=?',model)
+  check(row,'Modelo indisponível',404)
+  return send({views:JSON.parse(vault.fileRead(row.id).toString())})
  }
  if(path==='/api/laudos/foto'){
   const id=url.searchParams.get('id'),file=url.searchParams.get('file')
@@ -181,7 +213,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(Object.keys(answers).length===checklist.length&&vehicle&&km&&conclusion&&notes,'Preencha todos os itens, identificação, quilometragem, conclusão e observações')
   if(conclusion==='Aprovado')check(!Object.values(answers).some(a=>['Reprovado','Não verificado','Atenção'].includes(a.status)),'Revise a conclusão: há itens com ressalvas ou não verificados')
   const author=one('SELECT name FROM inspector_roles WHERE email=?',current.author)?.name||'Neto'
-  const file=uid(),bytes=pdf('Laudo de avaliação veicular',['Laudo: '+id,'Veículo: '+vehicle+' | Placa: '+v.plate,'Data: '+v.day+' | KM informado: '+km,'Serviço: '+(v.service==='cautelar'?'Cautelar':'Mecânica completa'),'Avaliador: '+author,'Checklist versão '+current.template_version,'','RESULTADO: '+conclusion,'Observações: '+notes,'',...checklist.flatMap((x,i)=>[(i+1)+'. '+x+' — '+answers[i].status, ...(answers[i].note?['Observação: '+answers[i].note]:[])])],views,v.plate,evidence.photos)
+  const file=uid(),bytes=renderReport({id,plate:v.plate,day:v.day,service:v.service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos:evidence.photos,version:current.template_version,client:one('SELECT name FROM users WHERE id=?',v.user)?.name})
   const filePath=join(folder,file);vault.fileWrite(file,bytes)
   try{maps.save(id,[],atomic,()=>{evidence.commit();run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}evidence.clean();return send({})
  }

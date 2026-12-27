@@ -1,0 +1,11 @@
+#adminNav .models-link{padding-left:1.8rem;font-size:.88rem;color:#ffac81}
+.vehicle-library{max-width:1040px;overflow-wrap:anywhere}
+.vehicle-library form{display:block;background:#202225;border:1px solid #393b40;border-radius:16px;padding:clamp(12px,3vw,28px);margin:24px 0}
+.vehicle-library .model-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:18px;margin:16px 0 28px}
+.vehicle-library label,.model-picker label{display:grid;min-width:0;gap:8px}
+.vehicle-library input,.model-picker select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.vehicle-library canvas{background:white;width:100%;border-radius:9px}
+.vehicle-library li{padding:14px 0;border-bottom:1px solid #414246}
+.model-picker:not([hidden]){display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:16px 0}
+.model-picker label{flex:1 1 200px;max-width:100%}
+.model-picker select{color:white;background:#16181b;border:1px solid #555;border-radius:9px;padding:12px}

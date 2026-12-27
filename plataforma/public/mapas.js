@@ -7,6 +7,7 @@ function installBodyMap(form,id,revision,request){
  form.insertBefore(box,first?.parentNode===form?first:form.firstChild)
  box.innerHTML=`
   <div class="map-top"><h3>Mapa de carroceria</h3><button type="button" data-add>+ Adicionar vista</button></div>
+  <div class="model-picker" hidden><label>Modelo cadastrado<select data-model></select></label><button type="button" data-apply>Usar modelo</button></div>
   <input type="file" hidden accept="image/png,image/jpeg,image/webp">
   <p data-intro>Envie um desenho com fundo claro e contornos fechados. Toque na peça para pintar e registrar o que encontrou.</p>
   <p role="status" data-status>Carregando mapa…</p>
@@ -44,6 +45,18 @@ function installBodyMap(form,id,revision,request){
   status.textContent=s
  }
  const changed=()=>box.dispatchEvent(new Event('input',{bubbles:true}))
+ const picker=q('.model-picker'),url='/api/laudos/modelos?visit='+encodeURIComponent(id)
+ const markNumber=i=>number(i+views.slice(0,views.indexOf(view)).reduce((n,v)=>n+v.marks.length,0))
+ el('apply').onclick=async()=>{
+  if(pending||failed||views.length||!el('model').value)return
+  pending=true;say('Carregando vistas…')
+  try{
+   const result=await request(url+'&model='+encodeURIComponent(el('model').value))
+   views.push(...result.views);changed()
+  }catch(e){say(e.message)}
+  finally{pending=false}
+  if(views.length)await open(views[0])
+ }
  const number=i=>String(i+1).padStart(2,'0')
  const button=(dest,s,fn,active=false)=>{
   const b=document.createElement('button');b.type='button';b.textContent=s
@@ -56,7 +69,7 @@ function installBodyMap(form,id,revision,request){
  function index(){
   const dest=q('.map-index');dest.replaceChildren()
   view.marks.forEach((m,i)=>{
-   const b=button(dest,number(i)+'  '+(m.part||'Peça'),()=>select(m),m===current)
+   const b=button(dest,markNumber(i)+'  '+(m.part||'Peça'),()=>select(m),m===current)
    b.classList.add('ink-'+m.color)
   })
  }
@@ -85,7 +98,7 @@ function installBodyMap(form,id,revision,request){
    const p=m.points[0],x=p%w,y=Math.floor(p/w)
    ctx.fillStyle='#fff';ctx.fillRect(x-r,y-r*.9,r*2,r*1.8)
    ctx.fillStyle='#16181b';ctx.fillRect(x-r*.92,y-r*.82,r*1.84,r*1.64)
-   ctx.fillStyle='#fff';ctx.fillText(number(i),x,y+r*.06)
+   ctx.fillStyle='#fff';ctx.fillText(markNumber(i),x,y+r*.06)
   })
  }
  function select(m){
@@ -93,10 +106,10 @@ function installBodyMap(form,id,revision,request){
   el('detail').hidden=!m;el('tip').hidden=!!m
   if(m){
    color=m.color;el('part').value=m.part;el('note').value=m.note
-   q('[data-detail] strong').textContent='Apontamento '+number(view.marks.indexOf(m))
+   q('[data-detail] strong').textContent='Apontamento '+markNumber(view.marks.indexOf(m))
   }else color=view.marks.length%ink.colors.length
   el('new').hidden=!m
-  el('target').textContent=m?'Cor da peça '+number(view.marks.indexOf(m)):'Cor da próxima peça'
+  el('target').textContent=m?'Cor da peça '+markNumber(view.marks.indexOf(m)):'Cor da próxima peça'
   palette();index();say('')
  }
  function scale(z){
@@ -106,6 +119,7 @@ function installBodyMap(form,id,revision,request){
  }
  async function open(v){
   if(pending)return
+  picker.hidden=!!v||!el('model').options.length
   el('ask').hidden=true;view=null;el('work').hidden=!v;el('intro').hidden=!!v
   history=[];gray=labels=current=null
   if(!v){say('');return}
@@ -132,28 +146,14 @@ function installBodyMap(form,id,revision,request){
   if(!f||pending)return
   if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>16*1024*1024)return say('Use PNG, JPG ou WebP de até 16 MB.')
   pending=true;changed();say('Preparando desenho…')
-  let v,bmp
+  let v
   try{
-   bmp=await createImageBitmap(f)
-   const factor=Math.min(1,ink.maxSide/Math.max(bmp.width,bmp.height))
-   const w=Math.max(1,Math.round(bmp.width*factor)),h=Math.max(1,Math.round(bmp.height*factor))
-   const tmp=document.createElement('canvas');tmp.width=w;tmp.height=h
-   const cx=tmp.getContext('2d');cx.fillStyle='white';cx.fillRect(0,0,w,h);cx.drawImage(bmp,0,0,w,h)
-   const src=cx.getImageData(0,0,w,h).data,bytes=new Uint8Array(w*h)
-   for(let i=0,j=0;i<src.length;i+=4,j++){
-    const k=(src[i]+src[i+1]*2+src[i+2])/4
-    bytes[j]=k>239?255:k<16?0:Math.round(k/8)*8
-   }
-   const pipe=new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))
-   const compressed=new Uint8Array(await new Response(pipe).arrayBuffer())
-   let str=''
-   for(let n=0;n<compressed.length;n+=16384)str+=String.fromCharCode(...compressed.subarray(n,n+16384))
-   const data=btoa(str)
+   const {w,h,data}=await VehicleModels.convert(f)
    if(views.reduce((n,x)=>n+x.data.length,data.length)>ink.maxData)return say('As imagens excedem o limite. Use um desenho mais simples ou menor.')
    v={title:'',seal:false,w,h,data,marks:[]}
    views.push(v)
   }catch{say('Não foi possível abrir a imagem. Tente um desenho em PNG e um navegador atualizado.')}
-  finally{bmp?.close();pending=false}
+  finally{pending=false}
   if(v)await open(v)
  }
  el('new').onclick=()=>select(null)
@@ -221,8 +221,8 @@ function installBodyMap(form,id,revision,request){
   if(pending||failed)throw Error(failed?'Recarregue o mapa antes de salvar.':'Aguarde o carregamento do mapa.')
   if(final)for(const [i,v] of views.entries()){
    const missing=v.marks.findIndex(m=>!m.part.trim()||!m.note.trim())
-   if(!v.marks.length||missing>=0){
-    const msg='Vista '+number(i)+(!v.marks.length?' sem pintura. Marque uma peça ou remova a vista.':' · Preencha a peça e a observação do apontamento '+number(missing)+'.')
+   if(missing>=0){
+    const msg='Vista '+number(i)+' · Preencha a peça e a observação do apontamento '+number(views.slice(0,i).reduce((n,x)=>n+x.marks.length,missing))+'.'
     open(v).then(()=>{if(missing>=0)select(v.marks[missing]);say(msg);box.scrollIntoView({block:'center'})})
     throw Error(msg)
    }
@@ -234,5 +234,9 @@ function installBodyMap(form,id,revision,request){
   views=res.maps
   installPhotos(form,id,revision,views,res.photos)
   pending=false;open(views[0])
+  request(url).then(({models})=>{
+   for(const m of models)el('model').add(new Option(m.name,m.id))
+   picker.hidden=!!views.length||!models.length
+  }).catch(()=>say('Não foi possível listar os modelos. Recarregue a página.'))
  }).catch(e=>{failed=true;say(e.message)})
 }

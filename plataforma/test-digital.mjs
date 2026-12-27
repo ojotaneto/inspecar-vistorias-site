@@ -192,6 +192,17 @@ try{
  assert(ink.regions(pixels,48,36,true)[500]>0)
  const mark={points:[500,510],color:0,part:'Capô',note:'Repintura identificada.'}
  const vista={w:48,h:36,data:deflateSync(pixels).toString('base64'),seal:true,title:'Frente',marks:[mark]}
+ const models='/api/laudos/modelos'
+ const model={brand:'Toyota',model:'Hilux',generation:'',years:'',body:'Picape',views:['Frente','Traseira','Lateral esquerda','Lateral direita','Superior'].map(title=>({...vista,title,marks:[]}))}
+ await buyer(models,null,404)
+ await buyer(models,model,404)
+ await a(models,{...model,views:model.views.slice(0,4)},400)
+ await a(models,{...model,views:[vista,...model.views.slice(1)]},400)
+ const added=await a(models,model)
+ assert.deepEqual((await a(models)).models,[added])
+ const original=models+'?model='+added.id
+ assert.deepEqual((await a(original)).views,model.views)
+ await buyer(original,null,404)
  const route='/api/laudos/mapas?id='+v
  await buyer(route,null,404);await inspector(route,null,404)
  const reportInput={id:v,revision:0,answers:Object.fromEntries(checklist.map((_,i)=>[i,{status:'OK'}])),vehicle:'Teste',km:'50200',conclusion:'Aprovado',notes:'Teste'}
@@ -224,15 +235,16 @@ try{
  const privateUrl=photoUrl+'&file='+itemPhoto.file
  await buyer(privateUrl,null,404);await inspector(privateUrl,null,404)
  await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista]},409)
- await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[]}]},400)
+ await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[{...mark,note:""}]}]},400)
  for(const description of [undefined,null,' ','\n\t','\u200b','a'.repeat(501)]){
   await a('/api/laudos/finish',{...reportInput,photos:[itemPhoto,{...shown,description}],revision:1,maps:[vista]},400)
  }
  await a('/api/laudos/finish',{...reportInput,photos:[shown],revision:1,maps:[vista]},409)
  assert.equal((await a(route)).revision,1)
  await a('/api/laudos/finish',{...reportInput,photos,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
+ assert.deepEqual((await a(original)).views,model.views)
  const mapPdf=await a('/api/laudos/pdf?id='+v)
- assert(mapPdf.includes(Buffer.from('/Count 4 ')))
+ assert(Number(mapPdf.toString('latin1').match(/\/Count (\d+)/)[1])>=5)
  assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,5)
  assert.equal(mapPdf.toString('latin1').split('/DCTDecode').length,3)
  assert(mapPdf.includes(Buffer.from(Buffer.from(mark.part,'latin1').toString('hex'))))

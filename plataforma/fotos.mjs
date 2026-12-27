@@ -94,7 +94,8 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
     const mark=Number.isInteger(p.view)&&Number.isInteger(p.mark)&&views[p.view]?.marks[p.mark]
     check(mark,'A foto precisa de um item ou peça do laudo.')
     target.view=p.view;target.mark=p.mark
-    target.label='Vista '+(p.view+1)+'  /  Peça '+(p.mark+1)+'  /  '+mark.part
+    const number=views.slice(0,p.view).reduce((n,v)=>n+v.marks.length,p.mark+1)
+    target.label='Vista '+(p.view+1)+'  /  Peça '+number+'  /  '+mark.part
    }
    check(!Object.hasOwn(p,'include'),'A tela de fotos mudou. Atualize a página antes de salvar.',409)
    check(typeof p.description==='string'&&p.description.length<=500,'Use até 500 caracteres na descrição da foto '+(i+1)+'.')

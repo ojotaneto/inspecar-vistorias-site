@@ -163,6 +163,9 @@ try{
  await a('/api/laudos/verify',{id,signers:true,integrity:true,docs:true,authority:true,proof:'SIMULAÇÃO: sem validação real'})
  await c(doc('signed'),signed,400)
  await assessor('/api/laudos/start',{id})
+ assert.deepEqual((await assessor('/api/laudos/modelos?visit='+id)).models,[])
+ await assessor('/api/laudos/modelos',{},404)
+ await assessor('/api/laudos/modelos?visit=outra',null,404)
  await a('/api/laudos/template',{kind:'completa',body:'Outro | Checklist novo',approved:true})
  const started=(await assessor('/api/laudos/data')).visits[0].report
  assert.equal(started.checklist.length,2)
