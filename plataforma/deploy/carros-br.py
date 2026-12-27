@@ -1,9 +1,6 @@
 """Importa catálogo local de carros e comerciais leves. fipeX CC0, sem preços."""
-import csv, json, hashlib, pathlib, sys, subprocess, tempfile, unicodedata
+import csv, json, hashlib, pathlib, sys, unicodedata
 from collections import defaultdict
-ROOT='https://media.githubusercontent.com/media/fipex-labs/dataset/16e88b01c002cdcb2cc0324a52fe0264d67ce34d/2026/'
-FILES={'12':'a9d3211b6a59062648dcc40d6794fa5a7f2ed774a282236fa6053b6474496885',
-       '11':'e2876398d0f76b1bc59fc7110d0b9ae99bd340d2dba34fc0b47b5838de8bd4d8'}
 def norm(s):
  return unicodedata.normalize('NFKD',s.strip().lower()).encode('ascii','ignore').decode()
 def convert(path):
@@ -21,20 +18,13 @@ def convert(path):
    if y.isdigit() and 1886<=int(y)<=2100: years.add(int(y))
  return [[k,[[m,sorted(v,reverse=True)] for m,v in sorted(d.items(),key=lambda e:norm(e[0]))]] for k,d in sorted(cars.items(),key=lambda e:norm(e[0]))]
 def main():
- out=pathlib.Path(sys.argv[1])
- with tempfile.TemporaryDirectory() as folder:
-  raw=pathlib.Path(folder)/'dados.csv'
-  for month,sha in FILES.items():
-   try:
-    subprocess.run(['curl','--proto','=https','--proto-redir','=https','--max-time','60','--retry','1','--max-filesize','16000000','-fsSL',ROOT+month+'/fipex-prices.csv','-o',str(raw)],check=True)
-    if hashlib.sha256(raw.read_bytes()).hexdigest()!=sha:raise ValueError('Arquivo divergente')
-    data=convert(raw)
-    models=sum(len(m) for _,m in data)
-    years=sum(len(y) for _,m in data for _,y in m)
-    if len(data)<60 or models<3000 or years<15000:raise ValueError('Amostra insuficiente')
-    out.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')),encoding='utf8')
-    print(f'Catálogo fipeX {month}/2026. {len(data)} marcas, {models} modelos/versões, {years} combinações com ano.')
-    return
-   except Exception as e:print('Falha de importação',month,str(e),file=sys.stderr)
- raise SystemExit('Sem catálogo verificado. Instalação cancelada antes da troca de versão.')
+ # Fonte fipeX CC0, 08/2026, https://github.com/fipex-labs/dataset/tree/main/2026/08
+ # A instalação usa o JSON versionado. Este comando apenas reproduz o arquivo.
+ if len(sys.argv)!=3:raise SystemExit('Uso: python3 deploy/carros-br.py fipex-prices.csv public/carros-br.json')
+ source,out=map(pathlib.Path,sys.argv[1:])
+ if hashlib.sha256(source.read_bytes()).hexdigest()!='e5029f71ae0222974e77f4532933d3ce859053ed48cbbee2d4045f0618b7dac3':
+  raise SystemExit('O arquivo não corresponde ao catálogo de agosto de 2026.')
+ data=convert(source)
+ assert len(data)==107 and sum(len(m) for _,m in data)==7351
+ out.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
 if __name__=='__main__':main()

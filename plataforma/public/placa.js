@@ -28,7 +28,8 @@ function setupCarHunter(){
  }
  function suggest(i){
   const f=fields[i],box=f.nextElementSibling,q=norm(f.value)
-  const found=choices(i).filter(x=>norm(x).includes(q)).sort((a,b)=>Number(norm(b).startsWith(q))-Number(norm(a).startsWith(q)))
+  const words=f.value.trim().split(/\s+/).map(norm).filter(Boolean)
+  const found=choices(i).filter(x=>norm(x).includes(q)||words.every(word=>norm(x).includes(word))).sort((a,b)=>Number(norm(b).startsWith(q))-Number(norm(a).startsWith(q)))
   close(f);box.replaceChildren()
   if(!found.length)return
   for(const name of found){
