@@ -1,29 +1,3 @@
-const input=document.getElementById('placa'),msg=document.getElementById('status'),assist=document.getElementById('assist'),original=assist.href;
-function normalizePlate(text){
- const plate=text.trim().toUpperCase();
- return /^[A-Z]{3}[- ]?[0-9][A-Z0-9][0-9]{2}$/.test(plate)?plate.replace(/[- ]/,''):'';
-}
-input.addEventListener('input',()=>{
- input.removeAttribute('aria-invalid');
- msg.textContent='';
- const plate=normalizePlate(input.value);
- msg.classList.toggle('valid',!!plate);
- if(plate)msg.textContent='Placa no formato correto.';
- else if(input.value.trim().replace(/[- ]/g,'').length>=7){input.setAttribute('aria-invalid','true');msg.textContent='Use o formato ABC1234 ou ABC1D23.'}
- assist.href=plate?'https://wa.me/5581920085098?text='+encodeURIComponent('Olá! Quero consultar a placa '+plate+'.'):original;
-});
-document.getElementById('check').addEventListener('submit',e=>{
- e.preventDefault();
- const plate=normalizePlate(input.value);
- if(!plate){
-  input.setAttribute('aria-invalid','true');
-  msg.textContent='Confira a placa. Use ABC1234 ou ABC1D23.';
-  input.focus();return;
- }
- input.value=plate;
- startPlate(plate)
-});
-
 const hunter=document.getElementById('huntLink');
 const defaultHunter= hunter.href;
 function composeHunter(){
