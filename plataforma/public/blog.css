@@ -1,0 +1,40 @@
+*{box-sizing:border-box}
+body{background:var(--brand-carbon);color:var(--brand-off-white);font:1rem/1.65 var(--brand-font);margin:0}
+header,main,footer{width:min(1080px,90%);margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 0}
+header{border-bottom:1px solid #383b40;font-size:.95rem}
+img{display:block;max-width:100%;height:auto}
+header img{width:clamp(108px,25vw,140px)}
+a{color:inherit;text-decoration:none}
+a:hover,a:hover h2,b,.back,header a:last-child{color:#ff995f}
+a:focus-visible{outline:3px solid #ff995f;outline-offset:4px}
+main{padding:clamp(32px,5vw,72px) 0}
+span{display:block;font-size:.78rem;letter-spacing:.11em;font-weight:bold;text-transform:uppercase;color:#ffa477}
+h1,h2{line-height:1.18;letter-spacing:-.035em;text-wrap:balance;margin:10px 0 14px}
+h1{font-size:clamp(2.15rem,5vw,3.8rem)}
+h2{font-size:clamp(1.4rem,2.4vw,1.8rem)}
+p{margin:0;color:#d0d2d5}
+.intro{font-size:clamp(1.08rem,2vw,1.25rem)}
+.stories{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:36px}
+.story{display:flex;flex-direction:column;border-radius:18px;border:1px solid #393b40;overflow:hidden;background:#202225}
+.story:hover{border-color:#e85d25}
+.story img{width:100%;aspect-ratio:2/1;object-fit:cover}
+.story div{padding:clamp(20px,3vw,34px);display:flex;flex-direction:column;flex:1}
+.story p{padding-bottom:24px}
+.story b{margin-top:auto}
+article{max-width:710px;margin:auto;font-size:clamp(1.04rem,1.8vw,1.15rem);line-height:1.8}
+article h1{font-size:clamp(2rem,4vw,3rem)}
+article h2{margin-top:2em}
+article small{display:block;margin-top:18px;color:#bfc1c5}
+.back{display:inline-block;margin-bottom:36px;font-size:1rem}
+.action{display:inline-block;background:#fa793e;color:#16181b;padding:12px 20px;font-weight:700;border-radius:10px;margin:32px 0;font-size:1rem}
+.action:hover{background:#ff9e69;color:#16181b}
+aside,footer{border-top:1px solid #393b40;padding:28px 0}
+aside a{display:block;font-weight:bold;margin-top:10px}
+footer{font-size:.9rem;color:#c5c8cb}
+@media(min-width:761px){
+.story:first-child{grid-column:1/-1;display:grid;grid-template-columns:46% 1fr}
+.story:first-child img{height:100%;aspect-ratio:auto}
+.story:first-child h2{font-size:clamp(1.7rem,3vw,2.35rem)}
+}
+@media(max-width:760px){.stories{grid-template-columns:1fr}.story img{aspect-ratio:1.75}}
