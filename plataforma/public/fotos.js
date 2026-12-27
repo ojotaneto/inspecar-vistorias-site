@@ -64,27 +64,36 @@
   for(const p of stored){
    const key=p.item??views[p.view]?.marks[p.mark]
    if(key===undefined)throw Error('Uma foto perdeu o vínculo com o mapa. Atualize a página.')
-   groupFor(key).push({file:p.file,include:p.include})
+   groupFor(key).push({file:p.file,description:p.description||''})
   }
+  const removed=new Set(),saved=new Set(stored.map(p=>p.file))
+  form.removedPhotos=()=>Array.from(removed)
   function widget(key){
    const photos=groupFor(key),wrap=create('div','ev-evidence'),actions=create('div','ev-actions')
    const cards=create('div','ev-cards'),status=create('span','ev-status')
    status.setAttribute('role','status')
    const notify=s=>{status.textContent=s}
-   const hint=create('small','ev-hint','Somente as fotos marcadas entram no PDF. Salve o rascunho para guardar as alterações.')
+   const hint=create('small','ev-hint','Todas as fotos entram no PDF. Preencha cada descrição antes de finalizar.')
    const draw=()=>{
     cards.replaceChildren()
     for(const [i,p] of photos.entries()){
-     const card=create('div','ev-card'),tick=create('input'),label=create('label'),remove=create('button','ev-remove','Remover')
-     tick.type='checkbox';tick.checked=p.include
-     tick.onchange=()=>{p.include=tick.checked;changes()}
-     label.append(tick,document.createTextNode('Incluir no PDF'))
+     const card=create('div','ev-card'),caption=create('textarea'),label=create('label'),remove=create('button','ev-remove','Remover')
+     caption.maxLength=500;caption.rows=3;caption.value=p.description
+     caption.dataset.file=p.file
+     caption.placeholder='Descreva o que a foto mostra'
+     caption.setAttribute('aria-required','true')
+     caption.oninput=()=>{
+      p.description=caption.value
+      caption.removeAttribute('aria-invalid')
+      label.querySelector('.ev-error')?.remove()
+     }
+     label.append(document.createTextNode('Descrição da foto '+(i+1)),caption)
      remove.setAttribute('aria-label','Remover foto '+(i+1))
      remove.onclick=()=>{
       if(sending)return
       const warning=create('div','ev-question','Retirar esta foto?')
       const yes=create('button','','Retirar'),no=create('button','','Manter')
-      yes.onclick=()=>{if(sending)return;photos.splice(i,1);changes();draw();notify('Alteração pendente. Salve o rascunho.')}
+      yes.onclick=()=>{if(sending)return;if(saved.has(p.file))removed.add(p.file);photos.splice(i,1);changes();draw();notify('Alteração pendente. Salve o rascunho.')}
       no.onclick=draw
       warning.append(no,yes);card.replaceChildren(warning);no.focus()
      }
@@ -115,7 +124,7 @@
         data=await r.json()
         if(!r.ok||!data.file)throw Error(data.error||'Falha no envio.')
        }finally{clearTimeout(timer)}
-       photos.push({file:data.file,include:false});draw();changes()
+       photos.push({file:data.file,description:''});draw();changes()
       }catch(err){
        failures.push((i+1)+' ('+(err.name==='Error'?err.message:'Confira sua conexão e tente novamente.')+')')
       }
@@ -137,7 +146,7 @@
    slot.prepend(warn)
    warn.scrollIntoView({block:'center'});return false
   }
-  form.getPhotos=maps=>{
+  form.getPhotos=(maps,final)=>{
    if(sending)throw Error('Aguarde o envio das fotos antes de salvar.')
    const out=[]
    for(const [i] of form.querySelectorAll('.check,.report-check').entries())
@@ -146,6 +155,20 @@
     for(const p of groupFor(m))out.push({...p,view,mark})
    }))
    if(out.length!==[...groups.values()].reduce((n,v)=>n+v.length,0))throw Error('Confira as fotos antes de salvar. Há vínculos pendentes.')
+   const index=out.findIndex(p=>!p.description.replace(/[\s\u200b-\u200f\u2060\ufeff]/g,''))
+   if(final&&index>=0){
+    const missing=out[index]
+    const show=async()=>{
+     if(missing.view!==undefined)await form.openPhotoMark(maps[missing.view],missing.mark)
+     const field=Array.from(form.querySelectorAll('.ev-card textarea')).find(t=>t.dataset.file===missing.file)
+     if(!field)return
+     field.setAttribute('aria-invalid','true')
+     if(!field.parentElement.querySelector('.ev-error'))field.parentElement.append(create('span','ev-error','Descreva esta foto para finalizar.'))
+     field.focus({preventScroll:true});field.scrollIntoView({block:'center'})
+    }
+    requestAnimationFrame(show)
+    throw Error('Falta a descrição da foto '+(index+1)+' do registro fotográfico.')
+   }
    return out
   }
  }
@@ -158,7 +181,7 @@
    section.append(create('summary','','Fotos da vistoria ('+photos.length+')'),grid)
    photos.forEach((p,i)=>{
     const card=create('div','ev-card')
-    card.append(thumbnail(id,p.file,'Ampliar foto '+(i+1)),create('b','',p.label),create('small','',p.include?'Incluída no PDF':'Uso interno'))
+    card.append(thumbnail(id,p.file,'Ampliar foto '+(i+1)),create('b','',p.label),create('small','',p.description||(p.include?'Incluída no PDF':'Uso interno')))
     grid.append(card)
    })
    host.append(section)

@@ -176,12 +176,12 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(b.maps!==undefined||!maps.lookup(id),'Há um mapa salvo. Atualize a página antes de continuar.',409)
   const views=maps.validate(b.maps===undefined?[]:b.maps,path.endsWith('/finish'))
   check(active(),'Sessão expirada.',401)
-  const evidence=photos.prepare(id,actor,current.revision,b.photos,checklist,views)
+  const evidence=photos.prepare(id,actor,current.revision,b.photos,checklist,views,path.endsWith('/finish'),b.removedPhotos)
   if(path.endsWith('/save')){maps.save(id,views,atomic,()=>{evidence.commit();run('UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,revision=revision+1 WHERE visit=?',JSON.stringify(answers),vehicle,km,conclusion,notes,id);audit(id,actor,'rascunho salvo')});evidence.clean();return send({})}
   check(Object.keys(answers).length===checklist.length&&vehicle&&km&&conclusion&&notes,'Preencha todos os itens, identificação, quilometragem, conclusão e observações')
   if(conclusion==='Aprovado')check(!Object.values(answers).some(a=>['Reprovado','Não verificado','Atenção'].includes(a.status)),'Revise a conclusão: há itens com ressalvas ou não verificados')
   const author=one('SELECT name FROM inspector_roles WHERE email=?',current.author)?.name||'Neto'
-  const file=uid(),bytes=pdf('Laudo de avaliação veicular',['Laudo: '+id,'Veículo: '+vehicle+' | Placa: '+v.plate,'Data: '+v.day+' | KM informado: '+km,'Serviço: '+(v.service==='cautelar'?'Cautelar':'Mecânica completa'),'Avaliador: '+author,'Checklist versão '+current.template_version,'','RESULTADO: '+conclusion,'Observações: '+notes,'',...checklist.flatMap((x,i)=>[(i+1)+'. '+x+' — '+answers[i].status, ...(answers[i].note?['Observação: '+answers[i].note]:[])])],views,v.plate,evidence.selected)
+  const file=uid(),bytes=pdf('Laudo de avaliação veicular',['Laudo: '+id,'Veículo: '+vehicle+' | Placa: '+v.plate,'Data: '+v.day+' | KM informado: '+km,'Serviço: '+(v.service==='cautelar'?'Cautelar':'Mecânica completa'),'Avaliador: '+author,'Checklist versão '+current.template_version,'','RESULTADO: '+conclusion,'Observações: '+notes,'',...checklist.flatMap((x,i)=>[(i+1)+'. '+x+' — '+answers[i].status, ...(answers[i].note?['Observação: '+answers[i].note]:[])])],views,v.plate,evidence.photos)
   const filePath=join(folder,file);vault.fileWrite(file,bytes)
   try{maps.save(id,[],atomic,()=>{evidence.commit();run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}evidence.clean();return send({})
  }

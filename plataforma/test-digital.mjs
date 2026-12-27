@@ -207,30 +207,37 @@ try{
  await a(attach,photoBytes,400)
  await a(attach,photoBytes.subarray(0,-2),400,jpeg)
  await a(attach,Buffer.alloc(1024*1024+1),413,jpeg)
- const privatePhoto={...await a(attach,photoBytes,200,jpeg),item:0,include:false}
- const shown={...await a(attach,photoBytes,200,jpeg),view:0,mark:0,include:true}
- const photos=[privatePhoto,shown]
- for(const bad of [[shown,shown],[{...privatePhoto,item:900}],[{...shown,view:1}],[{...shown,include:'yes'}]]){
+ const itemPhoto={...await a(attach,photoBytes,200,jpeg),item:0,description:'Vista da longarina.'}
+ const shown={...await a(attach,photoBytes,200,jpeg),view:0,mark:0,description:'Marca no capô.'}
+ const photos=[itemPhoto,shown]
+ for(const bad of [[shown,shown],[{...itemPhoto,item:900}],[{...shown,view:1}],[{...shown,description:'a'.repeat(501)}]]){
   await a('/api/laudos/save',{...reportInput,maps:[vista],photos:bad},bad[0]===shown?409:400)
  }
- await a('/api/laudos/save',{...reportInput,maps:[vista],photos})
+ await a('/api/laudos/save',{...reportInput,maps:[vista],photos:[{...itemPhoto,include:false}]},409)
+ await a('/api/laudos/save',{...reportInput,maps:[vista],photos:[itemPhoto,{...shown,description:''}]})
  const draft=await a(route)
  assert.equal(draft.revision,1)
  assert.deepEqual(draft.maps,[vista])
- assert.deepEqual(draft.photos.map(({label,...rest})=>rest),photos)
- assert(readFileSync(join(dir,'teste',privatePhoto.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
+ assert.deepEqual(draft.photos.map(({label,...rest})=>rest),[itemPhoto,{...shown,description:''}])
+ assert(readFileSync(join(dir,'teste',itemPhoto.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
  await a(attach,photoBytes,409,jpeg)
- const privateUrl=photoUrl+'&file='+privatePhoto.file
+ const privateUrl=photoUrl+'&file='+itemPhoto.file
  await buyer(privateUrl,null,404);await inspector(privateUrl,null,404)
  await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista]},409)
  await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[]}]},400)
+ for(const description of [undefined,null,' ','\n\t','\u200b','a'.repeat(501)]){
+  await a('/api/laudos/finish',{...reportInput,photos:[itemPhoto,{...shown,description}],revision:1,maps:[vista]},400)
+ }
+ await a('/api/laudos/finish',{...reportInput,photos:[shown],revision:1,maps:[vista]},409)
+ assert.equal((await a(route)).revision,1)
  await a('/api/laudos/finish',{...reportInput,photos,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
  const mapPdf=await a('/api/laudos/pdf?id='+v)
  assert(mapPdf.includes(Buffer.from('/Count 4 ')))
- assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,4)
- assert.equal(mapPdf.toString('latin1').split('/DCTDecode').length,2)
+ assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,5)
+ assert.equal(mapPdf.toString('latin1').split('/DCTDecode').length,3)
  assert(mapPdf.includes(Buffer.from(Buffer.from(mark.part,'latin1').toString('hex'))))
- assert.equal((await a(photoUrl)).photos.length,2)
+ for(const p of photos)assert(mapPdf.includes(Buffer.from(Buffer.from(p.description,'latin1').toString('hex'))))
+ assert.deepEqual((await a(photoUrl)).photos.map(p=>p.description),photos.map(p=>p.description))
  assert.equal((await a(privateUrl)).readUInt16BE(0),0xffd8)
  await a(attach,photoBytes,409,jpeg)
  await a(route,null,404)

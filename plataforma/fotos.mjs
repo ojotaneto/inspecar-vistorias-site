@@ -77,13 +77,13 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
   r.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin'})
   r.end(bytes)
  }
- function prepare(id,actor,revision,input,checklist,views){
+ function prepare(id,actor,revision,input,checklist,views,final,removed=[]){
   const stored=all('SELECT * FROM report_photos WHERE visit=?',id)
   check(input!==undefined||!stored.some(x=>x.position!==null),'Este laudo tem fotos. Atualize o painel para continuar.',409)
   const requested=input===undefined?[]:input
   check(Array.isArray(requested)&&requested.length<=maxCount,'Até 150 fotos por laudo.')
   const used=new Set();let total=0
-  const rows=requested.map(p=>{
+  const rows=requested.map((p,i)=>{
    const row=stored.find(x=>x.file===p?.file)
    check(row&&!used.has(row.file)&&(row.position!==null||(row.actor===actor&&row.draft_revision===revision)),'Foto ausente, repetida ou de outro rascunho. Recarregue a foto.',409)
    used.add(row.file);total+=row.bytes
@@ -96,14 +96,19 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
     target.view=p.view;target.mark=p.mark
     target.label='Vista '+(p.view+1)+'  /  Peça '+(p.mark+1)+'  /  '+mark.part
    }
-   check(typeof p.include==='boolean','Indique quais fotos entram no PDF.')
-   target.include=p.include
+   check(!Object.hasOwn(p,'include'),'A tela de fotos mudou. Atualize a página antes de salvar.',409)
+   check(typeof p.description==='string'&&p.description.length<=500,'Use até 500 caracteres na descrição da foto '+(i+1)+'.')
+   target.description=p.description.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim()
+   if(final)check(target.description.replace(/[\s\u200b-\u200f\u2060\ufeff]/g,''),'Descreva a foto '+(i+1)+' antes de finalizar o laudo.')
    return {file:row.file,w:row.w,h:row.h,target,load:()=>vault.fileRead(row.file)}
   })
   check(total<=maxTotal,'O conjunto de fotos ultrapassa 60 MB. Retire algumas fotos e salve novamente.')
+  check(Array.isArray(removed)&&removed.length<=maxCount,'Lista de remoção inválida.')
+  check(stored.every(x=>x.position===null||used.has(x.file)||removed.includes(x.file)),
+   'Há fotos do rascunho que não foram carregadas. Atualize o painel antes de continuar.',409)
   const obsolete=stored.filter(x=>!used.has(x.file)&&(x.position!==null||x.draft_revision<=revision))
   return {
-   selected:rows.filter(x=>x.target.include),
+   photos:rows,
    commit(){
     for(const row of obsolete)run('DELETE FROM report_photos WHERE file=? AND visit=?',row.file,id)
     rows.forEach((row,index)=>run('UPDATE report_photos SET draft_revision=NULL,position=?,target=? WHERE file=? AND visit=?',index,JSON.stringify(row.target),row.file,id))

@@ -213,6 +213,10 @@ function installBodyMap(form,id,revision,request){
   if(!m.points.length)view.marks.splice(view.marks.indexOf(m),1)
   select(m.points.length?m:null);draw();changed()
  }
+ form.openPhotoMark=async(v,i)=>{
+  if(view!==v)await open(v)
+  if(view===v&&!failed)select(v.marks[i])
+ }
  form.getMaps=final=>{
   if(pending||failed)throw Error(failed?'Recarregue o mapa antes de salvar.':'Aguarde o carregamento do mapa.')
   if(final)for(const [i,v] of views.entries()){

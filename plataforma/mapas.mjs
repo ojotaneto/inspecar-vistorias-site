@@ -107,22 +107,69 @@ export function appendMaps(views,plate,obj,refs,hex,photos=[]){
    obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /B '+bold+' 0 R >> /XObject << /Car '+img+' 0 R >> >> /Contents '+(obj.length+2)+' 0 R >>',{stream})
   }
  })
- // Two uncropped photographs per A4 page. Only explicitly released images are passed in.
- for(let first=0;first<photos.length;first+=2){
+ // Two columns, up to three complete rows per page. Never split a caption from its photo.
+ const column=248,step=267,boxHeight=155,topEdge=744,lowerEdge=55
+ function fit(value,width,size,bold=false){
+  // Upper estimates of Helvetica character advances, with room for accents.
+  const result=[]
+  const measure=ch=>{
+   const base=ch.normalize('NFD')[0]
+   if(" .,:;!ilI'|".includes(base))return 0.34
+   if('frt()/-'.includes(base))return 0.42
+   if('mMWw@%ÆæŒœ'.includes(base))return 1.03
+   if(/[A-Z]/.test(base))return 0.82
+   return bold?0.65:0.59
+  }
+  let line='',length=0
+  for(const word of value.trim().split(/\s+/)){
+   const chars=Array.from(word)
+   if(line&&length+0.34+chars.reduce((n,c)=>n+measure(c),0)>width/size){
+    result.push(line);line='';length=0
+   }
+   if(line){line+=' ';length+=0.34}
+   for(const ch of chars){
+    const n=measure(ch)
+    if(length+n>width/size){result.push(line);line='';length=0}
+    line+=ch;length+=n
+   }
+  }
+  if(line)result.push(line)
+  return result
+ }
+ const cards=photos.map(({w,h,target,load},index)=>{
+  const title=fit(target.label,column-35,10.5,true)
+  const description=fit(target.description,column,10)
+  const height=boxHeight+15+title.length*13+description.length*12.5
+  return {w,h,load,title,description,height,number:String(index+1).padStart(2,'0')}
+ })
+ for(let start=0;start<cards.length;){
   let stream=block(0,765,595,77,dark)+block(39,783,4,38,accent)+text(54,810,'INSPECAR    /    LAUDO DE VISTORIA',10,'1 0.64 0.4','B')+
    text(54,784,'Registro fotográfico',20,'1 1 1','B')+text(476,790,plate,14,'1 1 1','B')
-  const group=photos.slice(first,first+2),images=[]
-  group.forEach(({w,h,load,target},i)=>{
-   const bytes=load()
-   const ref=obj.push('<< /Type /XObject /Subtype /Image /Width '+w+' /Height '+h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+bytes.length+' >>\nstream\n'+bytes.toString('latin1')+'\nendstream')
-   images.push('/Foto'+i+' '+ref+' 0 R')
-   const top=737-i*345,height=group.length===1?614:268
-   const scale=Math.min(515/w,height/h),bottom=top-49-height
-   stream+=block(40,top-4,4,14,accent)+text(52,top,'FOTO '+String(first+i+1).padStart(2,'0'),10,grey,'B')
-   lines(target.label,62).forEach((line,j)=>{stream+=text(117,top-13*j,line,10,dark,'B')})
-   stream+=block(40,bottom,515,height,'0.96 0.96 0.96')+
-    'q '+[scale*w,0,0,scale*h,(595-scale*w)/2,bottom+(height-scale*h)/2].join(' ')+' cm /Foto'+i+' Do Q\n'
-  })
+  const images=[]
+  let y=topEdge
+  for(let row=0;row<3&&start<cards.length;row++){
+   const pair=cards.slice(start,start+2)
+   const height=Math.max(...pair.map(card=>card.height))
+   if(y-height<lowerEdge){
+    if(!row)throw Error('Texto da foto excede o espaço da página.')
+    break
+   }
+   pair.forEach(({w,h,load,title,description,number},col)=>{
+    const bytes=load(),name='/Foto'+images.length
+    const ref=obj.push('<< /Type /XObject /Subtype /Image /Width '+w+' /Height '+h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+bytes.length+' >>\nstream\n'+bytes.toString('latin1')+'\nendstream')
+    images.push(name+' '+ref+' 0 R')
+    const x=40+step*col,scale=Math.min(column/w,boxHeight/h),bottom=y-boxHeight
+    stream+=block(x,bottom,column,boxHeight,'0.956 0.96 0.963')+
+     'q '+[scale*w,0,0,scale*h,x+(column-scale*w)/2,bottom+(boxHeight-scale*h)/2].join(' ')+' cm '+name+' Do Q\n'
+    stream+=block(x,bottom-22,27,15,dark)+block(x,bottom-22,2,15,accent)+text(x+(number.length===2?9:6),bottom-18,number,9,'1 1 1','B')
+    let base=bottom-18
+    for(const line of title){stream+=text(x+34,base,line,10.5,dark,'B');base-=13}
+    base-=2
+    for(const line of description){stream+=text(x,base,line,10,grey);base-=12.5}
+   })
+   start+=pair.length
+   y-=height+13
+  }
   stream+=block(40,45,515,0.7,'0.82 0.84 0.86')+text(40,27,'INSPECAR    /    '+plate,9,grey,'B')+'%PAGE%'
   refs.push((obj.length+1)+' 0 R')
   obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /B '+bold+' 0 R >> /XObject << '+images.join(' ')+' >> >> /Contents '+(obj.length+2)+' 0 R >>',{stream})
