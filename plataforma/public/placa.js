@@ -166,19 +166,16 @@ function auth(after){
  if(cfg?.google)googleButton(after)
 }
 function products(){
+ const icons={service:'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 12h2m3 0h2m3 0h2"/>',course:'<path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7"/>',ebook:'<path d="M12 5v16M3 4h4q5 0 5 3 0-3 5-3h4v15h-4q-5 0-5 2-1-2-5-2H3z"/>',app:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M9 12h2l1-3 2 6 1-3h1M11 19h2"/>'}
  const titles={service:'Serviço',course:'Curso',ebook:'E-book',app:'Monitoramento'}
- el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><small>'+titles[i.kind]+'</small><h3>'+clean(i.title)+'</h3><b>'+realPrice(i.price)+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="#consulta" class="contact">Consultar placa</a>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
+ el('extras').innerHTML=cfg.items.filter(i=>i.kind!=='base').map(i=>'<div class="sheet"><div class="product-type"><span class="product-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(icons[i.kind]||icons.service)+'</svg></span><small>'+clean(titles[i.kind]||'Produto')+'</small></div><h3>'+clean(i.title)+'</h3><b>'+realPrice(i.price)+(i.kind==='app'?' / mês':'')+'</b>'+(i.id==='placa'?'<a href="https://consulta.inspec.api.br/" target="_blank" rel="noopener noreferrer" class="cta">Consultar placa</a>':i.kind==='app'?'<button class="contact" disabled>Em desenvolvimento</button>':i.kind==='service'||i.price===null||cfg.catalog?wa('Olá! Quero informações sobre '+i.title,'Saber mais'):i.ready?'<button class="cta" data-product="'+clean(i.id)+'">Ver conteúdo</button>':'<button disabled class="contact">Em breve</button>')+'</div>').join('')
  el('extras').querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>product(b.dataset.product))
 }
 async function setup(){
  cfg=await api('start')
  document.querySelector('.alternatives').hidden=cfg.catalog
  el('who').textContent=cfg.me?cfg.me.name.split(' ')[0]:'Minha conta'
- el('mode').hidden=cfg.live||cfg.catalog
- if(cfg.catalog){
- el('check').querySelector('button').textContent='Pedir no WhatsApp'
- el('guide').textContent='Confira a placa antes de enviar a mensagem.'
- }else el('guide').textContent='Pague por Pix e veja o resultado em Minha conta.'
+
  products()
 }
 function row(o){return '<button class="item" onclick="openOrder(\''+o.id+'\')">'+clean(o.label)+' '+clean(o.plate)+' • '+realPrice(o.value)+'<small>'+new Date(o.created).toLocaleDateString('pt-BR')+' • '+clean(o.status)+'</small></button>'}
