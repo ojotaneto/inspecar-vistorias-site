@@ -1,5 +1,6 @@
 import {randomUUID as uid,createHash} from 'node:crypto'
 import {writeFileSync,unlinkSync,readFileSync} from 'node:fs'
+import {reportScanner} from './scanner.mjs'
 import {reportPhotos} from './fotos.mjs'
 import {reportMaps} from './mapas.mjs'
 import {renderReport} from './relatorio.mjs'
@@ -52,6 +53,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  const isStaff=email=>!!one('SELECT email FROM inspector_roles WHERE email=? AND active=1',email)
  const audit=(visit,actor,event,detail='')=>run('INSERT INTO inspection_audit VALUES(?,?,?,?,?,?)',uid(),visit,actor,event,detail,Date.now())
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
+ const scanner=reportScanner({db,one,all,run,check,folder,vault,atomic})
  const photos=reportPhotos({db,one,all,run,check,folder,vault,atomic})
  db.exec('CREATE TABLE IF NOT EXISTS vehicle_models(id TEXT PRIMARY KEY, name TEXT NOT NULL, meta TEXT NOT NULL)')
  const maps=reportMaps({db,run,one,folder,vault,check})
@@ -113,6 +115,26 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(row,'Modelo indisponível',404)
   return send({views:JSON.parse(vault.fileRead(row.id).toString())})
  }
+ if(path==='/api/laudos/scanner'){
+  const id=url.searchParams.get('id'),file=url.searchParams.get('file')
+  const authorize=()=>{
+   check(active()&&(owner||(me.role==='inspector'&&isStaff(actor))),'Acesso indisponível',404)
+   const v=canWork(id,me,owner),a=report(id)
+   check(v.service==='completa'&&a&&(owner||a.author===actor)&&['open','finished'].includes(a.status),'Laudo indisponível',404)
+   if(post)check(a.status==='open'&&ready(id),'O laudo está fechado ou bloqueado.',409)
+   return a
+  }
+  authorize()
+  if(post){
+   const revision=url.searchParams.get('revision')
+   check(revision!==null&&/^\d+$/.test(revision))
+   let name
+   try{name=decodeURIComponent(q.headers['x-scanner-name']||'')}catch{check(false,'Nome de arquivo inválido.')}
+   return send(await scanner.upload(q,id,actor,Number(revision),name,authorize))
+  }
+  if(file)return await scanner.preview(id,file,actor,r,authorize)
+  return send(scanner.list(id))
+ }
  if(path==='/api/laudos/foto'){
   const id=url.searchParams.get('id'),file=url.searchParams.get('file')
   const authorize=()=>{
@@ -137,7 +159,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   canWork(id,me,owner)
   const current=report(id)
   check(current?.status==='open'&&(owner||current.author===actor),'Laudo indisponível',404)
-  return send({revision:current.revision,maps:maps.load(id),photos:photos.list(id)})
+  return send({revision:current.revision,maps:maps.load(id),photos:photos.list(id),scanner:visit(id).service==='completa'?scanner.list(id):undefined})
  }
  if(path==='/api/laudos/pdf'&&!post){
   const id=url.searchParams.get('id'),v=canWork(id,me,owner),a=report(id);check(v.report&&a?.status==='finished'&&(owner||a.author===actor),'Laudo indisponível',404)
@@ -212,14 +234,21 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   check(b.maps!==undefined||!maps.lookup(id),'Há um mapa salvo. Atualize a página antes de continuar.',409)
   const views=maps.validate(b.maps===undefined?[]:b.maps,path.endsWith('/finish'))
   check(active(),'Sessão expirada.',401)
+  const diagnosis=scanner.prepare(id,actor,current.revision,b.scanner,v.service==='completa')
   const evidence=photos.prepare(id,actor,current.revision,b.photos,checklist,views,path.endsWith('/finish'),b.removedPhotos)
-  if(path.endsWith('/save')){maps.save(id,views,atomic,()=>{evidence.commit();run('UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,revision=revision+1 WHERE visit=?',JSON.stringify(answers),vehicle,km,conclusion,notes,id);audit(id,actor,'rascunho salvo')});evidence.clean();return send({})}
+  if(path.endsWith('/save')){maps.save(id,views,atomic,()=>{evidence.commit();diagnosis.commit();run('UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,revision=revision+1 WHERE visit=?',JSON.stringify(answers),vehicle,km,conclusion,notes,id);audit(id,actor,'rascunho salvo')});evidence.clean();diagnosis.clean();return send({})}
   check(Object.keys(answers).length===checklist.length&&vehicle&&km&&conclusion&&notes,'Preencha todos os itens, identificação, quilometragem, conclusão e observações')
   if(conclusion==='Aprovado')check(!Object.values(answers).some(a=>['Reprovado','Não verificado','Atenção'].includes(a.status)),'Revise a conclusão: há itens com ressalvas ou não verificados')
   const author=one('SELECT name FROM inspector_roles WHERE email=?',current.author)?.name||'Neto'
-  const file=uid(),bytes=renderReport({id,plate:v.plate,day:v.day,service:v.service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos:evidence.photos,version:current.template_version,purpose:purpose(id),internal:!!internal(id),client:internal(id)?JSON.parse(internal(id).customer).name:one('SELECT name FROM users WHERE id=?',v.user)?.name})
+  const file=uid(),base=renderReport({scanner:diagnosis.info,id,plate:v.plate,day:v.day,service:v.service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos:evidence.photos,version:current.template_version,purpose:purpose(id),internal:!!internal(id),client:internal(id)?JSON.parse(internal(id).customer).name:one('SELECT name FROM users WHERE id=?',v.user)?.name})
+  const bytes=diagnosis.info.files.length?await diagnosis.merge(base):base
+  if(diagnosis.info.files.length){
+   const fresh=report(id)
+   check(active()&&(owner||isStaff(actor)),'Sessão expirada.',401)
+   check(canWork(id,me,owner).service==='completa'&&fresh?.status==='open'&&fresh.revision===current.revision&&ready(id),'O laudo mudou durante a geração. Atualize a página.',409)
+  }
   const filePath=join(folder,file);vault.fileWrite(file,bytes)
-  try{maps.save(id,[],atomic,()=>{evidence.commit();run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}evidence.clean();return send({})
+  try{maps.save(id,[],atomic,()=>{evidence.commit();diagnosis.commit();run('INSERT INTO files VALUES(?,?,?,?,?,?,?)',file,'Laudo '+v.plate,'report',id,v.user,'application/pdf',Date.now());run("UPDATE visits SET status='Realizada',report=? WHERE id=?",file,id);run("UPDATE structured_reports SET answers=?,vehicle=?,km=?,conclusion=?,notes=?,status='finished',finished=?,revision=revision+1 WHERE visit=?",JSON.stringify(answers),vehicle,km,conclusion,notes,Date.now(),id);audit(id,actor,'laudo finalizado',sha(bytes))})}catch(e){unlinkSync(filePath);throw e}evidence.clean();diagnosis.clean();return send({})
  }
  if(path==='/api/laudos/video'){
   check(current?.status==='finished'&&(owner||current.author===actor),'Laudo não finalizado');const video=youtube(b.video);check(video,'Informe um vídeo');run('UPDATE structured_reports SET video=? WHERE visit=?',video,id);audit(id,actor,'vídeo vinculado',video);return send({})

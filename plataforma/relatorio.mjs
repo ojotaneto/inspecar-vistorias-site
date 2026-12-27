@@ -32,7 +32,7 @@ function bounds(v){
  }
  return r<l?[0,0,v.w,v.h]:[l-4,t-4,r-l+9,b-t+9]
 }
-export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos,version,client,purpose,internal}){
+export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,notes,answers,checklist,views,photos,version,client,purpose,internal,scanner}){
  const obj=['<< /Type /Catalog /Pages 2 0 R >>','']
  for(const name of ['Helvetica','Helvetica-Bold'])obj.push('<< /Type /Font /Subtype /Type1 /BaseFont /'+name+' /Encoding /WinAnsiEncoding >>')
  const stream=(data,props='')=>obj.push('<< '+props+' /Length '+data.length+' >>\nstream\n'+data+'\nendstream')
@@ -159,6 +159,37 @@ export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,
    y+=h
   })
  })
+ const annexPages=scanner?.files.reduce((sum,f)=>sum+f.pages,0)||0
+ if(annexPages||scanner?.note){
+  const diagnosticPage=()=>start('Diagnóstico eletrônico','Scanner',vehicle+'   /   '+plate)
+  diagnosticPage()
+  if(annexPages){
+   rect(34,y,527,32,black)
+   text(46,y+20,'RELATÓRIOS DO SCANNER',9,white,1)
+   right(549,y+20,'ANEXOS NO FIM DO LAUDO',8,white,1,180)
+   y+=32
+   scanner.files.forEach(({name,pages},i)=>{
+    const title=lines(name,385,10,1),h=24+title.length*14
+    if(i%2===0)rect(34,y,527,h,light)
+    text(46,y+22,num(i),10,accent,1)
+    paragraph(77,y+22,title,10,14,black,1)
+    right(549,y+22,pages+(pages===1?' página':' páginas'),10,gray,0,80)
+    y+=h
+   })
+  }
+  if(scanner.note){
+   if(y>705)diagnosticPage()
+   text(34,y+30,'Interpretação técnica',15,black,1)
+   y+=56
+   for(const para of scanner.note.split(/\r?\n/)){
+    for(const line of lines(para,518,11)){
+     if(y>783){diagnosticPage();y+=12}
+     text(34,y,line,11);y+=16
+    }
+    y+=5
+   }
+  }
+ }
  function finalPage(){start('Parecer final','Conclusão',vehicle+'   /   '+plate)}
  finalPage()
  rect(34,y,527,43,light);rect(34,y,4,43,color);text(48,y+27,conclusion.toUpperCase(),13,color,1);y+=72
@@ -188,7 +219,7 @@ export function renderReport({id,plate,day,service,vehicle,km,author,conclusion,
   page=p
   rect(34,807,527,1,'#d0d4d9')
   text(34,824,'INSPECAR   /   Segurança para decidir.   /   CNPJ 56.388.600/0001-23',8,gray)
-  right(561,824,p.section+'   /   '+num(i)+' de '+pages.length,8,gray,1,170)
+  right(561,824,p.section+'   /   '+num(i)+' de '+(pages.length+annexPages),8,gray,1,170)
   const contents=stream(p.ops.join('\n'))
   const images=Array.from(p.images,n=>'/I'+n+' '+n+' 0 R').join(' ')
   return obj.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F0 3 0 R /F1 4 0 R >> /XObject << '+images+' >> >> /Contents '+contents+' 0 R >>')+' 0 R'

@@ -233,6 +233,7 @@ function installBodyMap(form,id,revision,request){
   if(res.revision!==revision)throw Error('O laudo mudou. Atualize a página para ver a versão atual.')
   views=res.maps
   installPhotos(form,id,revision,views,res.photos)
+  if(res.scanner)installScanner(form,id,revision,res.scanner)
   pending=false;open(views[0])
   request(url).then(({models})=>{
    for(const m of models)el('model').add(new Option(m.name,m.id))

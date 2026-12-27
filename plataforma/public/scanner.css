@@ -1,0 +1,15 @@
+.scan-panel{grid-column:1/-1;min-width:0;max-width:100%;margin:22px 0;padding:clamp(14px,3vw,24px);background:#1d2023;border:1px solid #434649;border-radius:16px;overflow-wrap:anywhere;color:#f5f4f0}
+.scan-panel h3{font-size:1.25rem;margin:0 0 8px;line-height:1.25}
+.scan-panel p,.scan-panel small{color:#c8cace;line-height:1.5;margin:0;font-weight:400}
+.scan-panel p{font-size:.95rem}
+.scan-panel small{display:block;font-size:.84rem}
+.scan-panel input[hidden],.scan-message:empty{display:none!important}
+.scan-tools,.scan-list>div>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:16px 0 10px}
+.scan-panel .scan-tools button,.scan-list button,.scan-list a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;height:auto;max-width:100%;width:auto;padding:10px 14px;border-radius:10px;border:1px solid #595d61;color:#f7f7f7;background:#24272b;font:inherit;font-size:.92rem;font-weight:600;white-space:normal;text-decoration:none;cursor:pointer}
+.scan-panel .scan-tools button{border-color:#e85d25;color:#ffad83}
+.scan-list>div{margin:14px 0;padding:14px;background:#15171a;border-radius:10px}
+.scan-list>div>div{margin:10px 0 0}
+.scan-list button{color:#ffb798;background:none}
+.scan-panel .scan-message{margin:14px 0;color:#ffb798}
+.scan-panel label{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:18px}
+.scan-panel textarea{width:100%;font-size:16px;line-height:1.5;min-height:118px;resize:vertical;box-sizing:border-box}

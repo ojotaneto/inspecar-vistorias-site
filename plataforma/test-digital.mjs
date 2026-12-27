@@ -1,3 +1,4 @@
+import {renderReport} from './relatorio.mjs'
 import {deflateSync} from 'node:zlib'
 import ink from './public/tinta.js'
 import {spawn} from 'node:child_process'
@@ -225,7 +226,36 @@ try{
   await a('/api/laudos/save',{...reportInput,maps:[vista],photos:bad},bad[0]===shown?409:400)
  }
  await a('/api/laudos/save',{...reportInput,maps:[vista],photos:[{...itemPhoto,include:false}]},409)
- await a('/api/laudos/save',{...reportInput,maps:[vista],photos:[itemPhoto,{...shown,description:''}]})
+ // Original multi-page PDF fixtures without production data.
+ const scanRoute='/api/laudos/scanner?id='+v,scanPost=scanRoute+'&revision=0'
+ const pdfHeaders={'Content-Type':'application/pdf','X-Scanner-Name':encodeURIComponent('Diagnóstico inicial.pdf')}
+ const sample=vehicle=>renderReport({...reportInput,vehicle,plate:'AAA0000',day:'2027-04-01',service:'completa',author:'Teste',checklist:[],views:[],photos:[],version:1})
+ const pdf1=sample('Scanner Inicial'),pdf2=sample('Scanner Final')
+ await guest(scanRoute,null,401)
+ await buyer(scanPost,pdf1,404,pdfHeaders)
+ await inspector(scanPost,pdf1,404,pdfHeaders)
+ await a(scanPost,Buffer.from('%PDF-1.4\ninvalid\n%%EOF'),400,pdfHeaders)
+ await a(scanPost,photoBytes,400,pdfHeaders)
+ await a(scanPost,pdf1,400)
+ const scan1=await a(scanPost,pdf1,200,pdfHeaders)
+ const discarded=await a(scanPost,pdf2,200,pdfHeaders)
+ assert.equal(scan1.pages,2)
+ assert(readFileSync(join(dir,'teste',scan1.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
+ const preview=scanRoute+'&file='+scan1.file
+ assert((await a(preview)).subarray(0,5).toString()==='%PDF-')
+ await buyer(preview,null,404);await inspector(preview,null,404)
+ const scanner={files:[scan1.file,discarded.file],note:'Leitura inicial'}
+ await a('/api/laudos/save',{...reportInput,scanner:{note:'',files:[scan1.file,scan1.file]}},400)
+ await a('/api/laudos/save',{...reportInput,scanner:{note:'',files:[itemPhoto.file]}},409)
+ await a('/api/laudos/save',{...reportInput,scanner,maps:[vista],photos:[itemPhoto,{...shown,description:''}]})
+ assert.deepEqual((await a(scanRoute)).files,[scan1,discarded])
+ assert.equal((await a(route)).scanner.note,scanner.note)
+ await a(scanPost,pdf1,409,pdfHeaders)
+ const scan2=await a(scanRoute+'&revision=1',pdf2,200,{...pdfHeaders,'X-Scanner-Name':'Final.pdf'})
+ const finalScanner={files:[scan1.file,scan2.file],note:'Falha P0106 registrada.\nSegunda leitura sem falhas presentes.'}
+ await a('/api/laudos/save',{...reportInput,photos,maps:[vista],revision:1},409)
+ await a('/api/laudos/save',{...reportInput,photos,maps:[vista],revision:1,scanner:finalScanner},409)
+ finalScanner.removed=[discarded.file]
  const draft=await a(route)
  assert.equal(draft.revision,1)
  assert.deepEqual(draft.maps,[vista])
@@ -234,16 +264,24 @@ try{
  await a(attach,photoBytes,409,jpeg)
  const privateUrl=photoUrl+'&file='+itemPhoto.file
  await buyer(privateUrl,null,404);await inspector(privateUrl,null,404)
- await a('/api/laudos/finish',{...reportInput,revision:1,maps:[vista]},409)
- await a('/api/laudos/finish',{...reportInput,revision:1,maps:[{...vista,marks:[{...mark,note:""}]}]},400)
+ await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,revision:1,maps:[vista]},409)
+ await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,revision:1,maps:[{...vista,marks:[{...mark,note:""}]}]},400)
  for(const description of [undefined,null,' ','\n\t','\u200b','a'.repeat(501)]){
-  await a('/api/laudos/finish',{...reportInput,photos:[itemPhoto,{...shown,description}],revision:1,maps:[vista]},400)
+  await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,photos:[itemPhoto,{...shown,description}],revision:1,maps:[vista]},400)
  }
- await a('/api/laudos/finish',{...reportInput,photos:[shown],revision:1,maps:[vista]},409)
+ await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,photos:[shown],revision:1,maps:[vista]},409)
  assert.equal((await a(route)).revision,1)
- await a('/api/laudos/finish',{...reportInput,photos,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
+ await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,photos,revision:1,maps:[vista,{...vista,title:'Lateral'}]})
  assert.deepEqual((await a(original)).views,model.views)
  const mapPdf=await a('/api/laudos/pdf?id='+v)
+ await a(scanPost,pdf1,409,pdfHeaders)
+ await a(scanRoute+'&file='+discarded.file,null,404)
+ await buyer(preview,null,404)
+ assert.deepEqual((await a(scanRoute)).files,[scan1,scan2])
+ const hex=s=>Buffer.from(s,'latin1').toString('hex')
+ const positions=['Diagnóstico eletrônico','Falha P0106 registrada.','Parecer final','Evidências / ','Scanner Inicial','Scanner Final'].map(x=>mapPdf.indexOf(hex(x)))
+ assert(positions.every((n,i)=>n>0&&(!i||n>positions[i-1])),positions.join(','))
+ if(process.env.SCANNER_TEST_OUTPUT)writeFileSync(process.env.SCANNER_TEST_OUTPUT,mapPdf)
  assert(Number(mapPdf.toString('latin1').match(/\/Count (\d+)/)[1])>=5)
  assert.equal(mapPdf.toString('latin1').split('/Subtype /Image').length,5)
  assert.equal(mapPdf.toString('latin1').split('/DCTDecode').length,3)
@@ -291,6 +329,11 @@ try{
  await seller('/api/contracts/claim',{role:'seller',token:invite})
  await signDoc(seller,await get(seller,auth.id),{km:'50200',document:form.cpf,plugs:'on'})
  for(let i=0;i<2;i++)assert.equal((await a('/admin/included-query',{id:childVisit.id})).status,'concluída')
+ await a('/api/laudos/start',{id:childVisit.id})
+ const childScan='/api/laudos/scanner?id='+childVisit.id
+ await a(childScan+'&file='+scan1.file,null,404)
+ await a(childScan+'&revision=0',pdf1,200,pdfHeaders)
+ await buyer(childScan,null,404)
  const cancel=await create('cautelar')
  for(const i of await dig(a,'links',{}))await dig(a,'cancel',{id:i.id})
  await dig(buyer,'open',cancel,403)
@@ -315,6 +358,7 @@ try{
   await a('/api/laudos/finish',{id,revision:0,answers,vehicle:form.vehicle,km:'20000',conclusion:'Aprovado',notes:'Teste'})
   assert((await a('/api/laudos/pdf?id='+id)).subarray(0,5).toString()==='%PDF-')
  }
+ await a('/api/laudos/scanner?id='+internalID,null,404)
  await finishExpress(internalID)
  await buyer('/api/laudos/pdf?id='+internalID,null,404)
  await a('/admin/release',{id:internalID},400)
@@ -366,6 +410,7 @@ try{
   await signDoc(a,await get(a,res.id))
   await pay(res.id,'sinal',18000)
   await a('/api/laudos/start',{id:res.visit})
+  if(kind==='cautelar')await a('/api/laudos/scanner?id='+res.visit,null,404)
   if(kind==='completa')assert((await a('/api/vistoria?id='+res.visit)).report.checklist.some(x=>x.includes('sem autorização')))
  }
  const third=await create('express')

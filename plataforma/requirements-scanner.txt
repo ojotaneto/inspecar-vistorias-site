@@ -1,0 +1,2 @@
+# Python 3.12 on Ubuntu 24.04. The VPS installer includes this dependency.
+pypdf==6.21.4
