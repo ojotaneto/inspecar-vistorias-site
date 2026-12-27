@@ -133,14 +133,25 @@ function setupCarHunter(){
  }
  function message(){
   const name=(mode==='known'?get('hunt-name').value:asText(0)).trim()
-  const body=mode==='known'?[
+  if(mode==='guided'){
+   const options=new Intl.ListFormat('pt-BR',{type:'disjunction'})
+   const types={Hatch:'um hatch','Sedã':'um sedã',SUV:'um SUV',Picape:'uma picape','Coupé':'um cupê',Perua:'uma perua'}
+   const first=asText(1)==='Sim'?'estou procurando meu primeiro carro':'estou querendo um carro novo'
+   const body=answers[2].includes('Não tenho preferência')?'Não tenho preferência por tipo de carroceria.':'Tenho interesse em '+options.format(answers[2].map(v=>types[v]))+'.'
+   const makes=asText(3)==='Sim'?'Prefiro modelos '+options.format([...brands].map(v=>'da '+v))+'.':'Pode ser de qualquer marca.'
+   const gear=asText(5)==='Indiferente'?'Para mim, tanto faz se o câmbio é manual ou automático.':'Prefiro câmbio '+asText(5).toLowerCase()+'.'
+   const price=asText(4).replace(/^Até /,'de até ').replace(/^De /,'de ')
+   const priorities=answers[6].length===1?'Minha prioridade é':'Minhas prioridades são'
+   return [
+    'Olá, pessoal! Me chamo '+name+' e '+first+'.',
+    body+' '+makes+' '+gear,
+    'Meu orçamento é '+price+'.',
+    priorities+':\n'+answers[6].map(v=>'• '+v).join('\n')
+   ].join('\n\n')
+  }
+  const body=[
    cars.length>1?'Modelos de interesse:\n'+cars.map((v,i)=>(i+1)+'. '+v).join('\n'):'Procuro: '+cars[0],
    budget.value&&'Orçamento: '+budget.value
-  ]:[
-   'Primeiro carro: '+asText(1),'Carroceria: '+asText(2),
-   'Marcas: '+(asText(3)==='Sim'?[...brands].join(', '):'Sem preferência'),
-   'Orçamento: '+asText(4),'Câmbio: '+asText(5),
-   'Prioridades:\n'+answers[6].map(v=>'• '+v).join('\n')
   ]
   return ['Olá! Tenho interesse no CarHunter da INSPECAR.','','Pode me chamar de '+name+'.',...body.filter(Boolean)].join('\n')
  }
