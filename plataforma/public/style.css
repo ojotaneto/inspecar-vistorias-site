@@ -414,8 +414,8 @@ tbody tr:hover{background:#ffffff04}
  .plans p{min-height:0}
  .jump{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:24px auto 0;gap:6px;max-width:620px}
  .jump a{padding:12px 2px;font-size:.85rem;display:grid;text-align:center;border:1px solid var(--line);border-radius:var(--r);color:var(--sub)}
- .jump a:nth-child(2){color:var(--light);border-color:#845035}
- #busca{order:-1}
+ .jump a[href="#busca"]{color:var(--light);border-color:#845035}
+
  #inventory,#extras{grid-template-columns:repeat(2,minmax(0,1fr))}
  .metrics,#ledger .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -597,24 +597,64 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
 #internal-form [hidden]{display:none!important}
 #internal-form textarea{width:100%;min-height:44px}
 
-/* Compact service cards */
-#servicos .plans{align-items:start}
-#servicos .plans article{padding:clamp(16px,2vw,26px)}
-#servicos .plans h3{margin-bottom:12px}
-#servicos .plans p{margin-top:14px;padding-top:14px;min-height:0}
-#servicos .plans .plan-more{margin:0 0 8px;border:0}
-#servicos .plans .plan-more summary{position:relative;display:flex;justify-content:center;min-height:64px;padding:8px 0;isolation:isolate;border:0;overflow:hidden}
-#servicos .plans .plan-more summary:after{display:none}
-#servicos .plans .plan-teaser{position:absolute;inset:0;overflow:hidden;filter:blur(4px);opacity:.35;pointer-events:none;line-height:1.5;font-weight:400;color:var(--ink);padding:4px 12px;z-index:-1;mask-image:linear-gradient(#000,transparent)}
-#servicos .plans .plan-toggle{display:inline-flex;align-items:center;gap:5px;color:#ff8958;font-weight:600;font-size:.9rem;text-align:center}
-#servicos .plans .plan-toggle:after{content:'+';font-size:1.2em;line-height:1}
-#servicos .plans .plan-hide,#servicos .plans .plan-more[open] .plan-show,#servicos .plans .plan-more[open] .plan-teaser{display:none}
-#servicos .plans .plan-more[open] .plan-hide{display:inline}
-#servicos .plans .plan-more[open] .plan-toggle:after{content:'−'}
-#servicos .plans .plan-more[open] summary{min-height:44px}
-#servicos .plans .plan-more ul{margin:0 0 8px}
-#servicos .plans .plan-more summary:focus-visible{outline:2px solid var(--orange);outline-offset:3px;border-radius:8px}
-#servicos .plans small{padding:8px 0 12px}
+/* Comparação de serviços */
+#servicos .compareHead{text-align:left}
+#servicos .compareHead .label{justify-content:flex-start}
+#servicos .compareHead .label:before{display:block}
+#servicos .plans{display:grid;grid-template-columns:1fr;align-items:stretch;gap:28px 16px;margin:36px auto 24px;max-width:620px}
+#servicos .plans article{padding:24px 20px 20px;min-width:0}
+#servicos .vagas{left:50%;transform:translate(-50%,-50%);white-space:nowrap}
+#servicos .service-title{display:flex;gap:11px;align-items:center;margin-bottom:20px}
+#servicos .service-title>span{display:grid;place-items:center;border-radius:12px;background:#e85d2515;border:1px solid #e85d2559;width:42px;height:42px;flex:none;color:var(--orange)}
+#servicos .service-title svg{width:24px;height:24px;stroke-width:1.9}
+#servicos .plans h3{font-size:1.19rem;line-height:1.22;margin:0 0 4px}
+#servicos .service-purpose{color:var(--sub);font-size:.875rem;line-height:1.4}
+#servicos .cost{font-size:clamp(2.1rem,3vw,2.55rem)}
+#servicos .unit{font-size:.93rem;margin:3px 0 0;padding-bottom:15px;border-bottom:1px solid var(--line)}
+#servicos .plans article>ul{margin:12px 0 6px;flex:1}
+#servicos .plans li{padding:5px 0 5px 23px;font-size:.955rem;line-height:1.45}
+#servicos .plans .plan-more{margin:0 0 18px;border:0}
+#servicos .plan-more summary{display:flex;align-items:stretch;flex-direction:column-reverse;justify-content:flex-end;min-height:44px;padding:0;border:0}
+#servicos .plan-more summary:after{display:none}
+#servicos .plan-teaser{display:block;overflow:hidden;filter:blur(4px);opacity:.45;height:42px;pointer-events:none;user-select:none;line-height:1.55;font-weight:400;color:var(--ink);mask-image:linear-gradient(#000,#0005)}
+#servicos .plan-toggle{display:inline-flex;align-items:center;gap:5px;min-height:44px;color:#ff8958;font-weight:700;font-size:1rem}
+#servicos .plan-toggle:after{content:'+';font-size:1.2em;line-height:1}
+#servicos .plan-hide,#servicos .plan-more[open] .plan-show,#servicos .plan-more[open] .plan-teaser{display:none}
+#servicos .plan-more[open] .plan-hide{display:inline}
+#servicos .plan-more[open] .plan-toggle:after{content:'−'}
+#servicos .plan-more ul{margin:0 0 10px}
+#servicos .plan-more summary:focus-visible{outline:2px solid var(--orange);outline-offset:3px;border-radius:6px}
+#servicos .plans small{display:block;padding:12px 0 0;border-top:1px solid var(--line);font-size:.9rem}
+#servicos .plans article>a{margin-top:0;width:100%;min-height:50px;padding-inline:8px}
+#servicos #busca>a{border:1px solid var(--orange);background:transparent;color:var(--ink)}
+#servicos #busca>a svg,#servicos .fine svg{color:var(--orange)}
+#servicos #busca>a:hover{background:#e85d251c}
+#servicos .fine{border-top:1px solid var(--line);padding-top:18px;display:flex;align-items:center;justify-content:center;gap:10px 24px;flex-wrap:wrap;text-align:left}
+#servicos .fine>span,#servicos .fine a{display:flex;gap:10px;align-items:center}
+#servicos .fine svg{flex:none}
+#servicos .fine a{margin:0;min-height:44px}
+#servicos .fine a span{font-size:1.3em}
+@media(min-width:761px){
+ #servicos .plans{grid-template-columns:repeat(2,minmax(0,1fr));max-width:none}
+ #servicos .plans .service-title{min-height:50px}
+ #servicos .plans article>ul{min-height:calc(5.54rem + 40px)}
+ #servicos .plans:has(details[open]){align-items:start}
+}
+@media(min-width:1230px){
+ #servicos .plans{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #servicos .plans .service-title{min-height:66px}
+}
+@media(max-width:760px){
+ #servicos .fine{align-items:flex-start;flex-direction:column}
+ #servicos .fine svg{align-self:flex-start}
+ #servicos .fine a{margin-left:31px}
+}
+@media(max-width:380px),(min-width:1230px) and (max-width:1340px){
+ #servicos .plans article{padding-inline:15px}
+ #servicos .service-title{gap:8px}
+ #servicos .service-title>span{width:36px;height:36px}
+ #servicos .plans h3{font-size:1.09rem}
+}
 
 #consulta .plateIntro>.inspec-consulta-logo{display:block;flex:0 0 52px;width:52px;height:52px;stroke:none} #consulta .inspec-consulta-action{display:flex;flex-direction:column;align-items:flex-start;gap:8px} #consulta .inspec-consulta-action .cta{width:100%;justify-content:center;text-align:center} #consulta .inspec-consulta-action small{font-size:.85rem} 
 
