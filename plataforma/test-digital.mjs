@@ -86,6 +86,8 @@ const pay=async(id,kind,value)=>{
 }
 try{
  await start();await google(a,owner,'owner');await google(buyer,form.email,'buyer');await google(outsider,'outsider@example.org','outsider')
+ await guest('/api/carhunter/whatsapp',null,401)
+ assert.equal((await buyer('/api/carhunter/whatsapp')).url,'https://wa.me/5581920085098')
  const catalogItems=(await guest('/api/start')).items
  assert.equal(catalogItems.find(i=>i.id==='express').price,16990)
  assert.equal(catalogItems.find(i=>i.id==='guia').price,0)

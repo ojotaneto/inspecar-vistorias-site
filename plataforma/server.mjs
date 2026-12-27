@@ -448,6 +448,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/api/auth')return notFound()
  if(post&&path==='/api/out'){sessions.delete(sid);r.setHeader('Set-Cookie','inspec_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict');return send({})}
  check(me,'Entre na sua conta',401)
+ if(path==='/api/carhunter/whatsapp'&&!post)return send({url:'https://wa.me/5581920085098'})
  if(path==='/api/vistoria'&&!post)return send(visitPanel({one,all,check,contracts,laudos,eligible,ownerEmail},url.searchParams.get('id')||'',me,owner))
  if(path.startsWith('/api/contracts/'))return await contracts.handle({q,r,url,path,post,me,owner,google:!!session.googleSub,send})
  if(me.role==='seller'&&path!=='/api/me')return notFound()

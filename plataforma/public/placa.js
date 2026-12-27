@@ -8,11 +8,11 @@ function setupCarHunter(){
  const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'')
  let catalog=[],pending
  function load(){
-  if(pending)return
+  if(pending||catalog.length)return
   pending=fetch('/carros-br.json').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{
-   catalog=data
+   catalog=data;pending=null;if(step===3)showBrands()
    fields.forEach((f,i)=>{if(f===document.activeElement) suggest(i)})
-  }).catch(()=>{pending=null;status.textContent='Sugestões indisponíveis. Você pode digitar os dados do carro.'})
+  }).catch(()=>{pending=null;if(step===3)showBrands();status.textContent='Sugestões indisponíveis. Você pode digitar os dados do carro.'})
  }
  function choices(i){
   if(i===0)return catalog.map(x=>x[0])
@@ -42,11 +42,160 @@ function setupCarHunter(){
   box.hidden=false;box.scrollTop=0;f.setAttribute('aria-expanded','true')
  }
  function draft(){return fields.map(f=>f.value.trim()).filter(Boolean).join(' ')}
+ const get=id=>document.getElementById(id)
+ const menu=get('hunt-menu'),known=get('hunt-known'),guided=get('hunt-guided'),review=get('hunt-review')
+ const budgets=['Até R$ 40 mil','De R$ 40 mil a R$ 80 mil','De R$ 80 mil a R$ 200 mil ou mais']
+ for(const name of budgets)budget.add(new Option(name,name))
+ const questions=[
+  ['Como podemos te chamar?'],
+  ['Esse será seu primeiro carro?',['Sim','Não']],
+  ['Qual tipo de carro você prefere?',['Hatch','Sedã','SUV','Picape','Coupé','Perua','Não tenho preferência'],true],
+  ['Tem preferência por alguma marca?',['Sim','Não']],
+  ['Quanto pretende gastar?',budgets],
+  ['Qual câmbio você prefere?',['Manual','Automático','Indiferente']],
+  ['O que você mais procura em um carro?',['Economia de combustível','Manutenção barata','Conforto','Desempenho','Espaço interno','Segurança','Tecnologia'],true]
+ ]
+ const answers=questions.map(()=>[]),brands=new Set()
+ let step=0,mode='',cars=[],busy=false
+ function display(view){
+  for(const node of [menu,known,guided,review])node.hidden=node!==view
+  const heading=view.querySelector('h3')
+  heading.tabIndex=-1;heading.focus({preventScroll:true})
+  if(area.getBoundingClientRect().top<80||area.getBoundingClientRect().top>innerHeight/3)area.scrollIntoView({block:'start',behavior:'instant'})
+ }
+ function asText(i){return answers[i].join(', ')}
+ function updateNext(){
+  get('hunt-next').disabled=!asText(step).trim()||(step===3&&asText(3)==='Sim'&&!brands.size)
+ }
+ function choice(text,multi,selected,change,group){
+  const label=document.createElement('label'),input=document.createElement('input')
+  input.type=multi?'checkbox':'radio';input.checked=selected;input.name=group;input.value=text
+  input.onchange=()=>{change(input.checked);updateNext()}
+  label.append(input,document.createTextNode(text));return label
+ }
+ function showBrands(){
+  const box=get('hunt-brands')
+  if(!box)return
+  box.hidden=asText(3)!=='Sim'
+  if(box.hidden)return
+  const grid=get('brand-choices')
+  grid.replaceChildren()
+  if(!catalog.length){
+   grid.textContent=pending?'Carregando marcas…':'Não foi possível carregar as marcas.'
+   if(!pending){
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Tentar novamente'
+    retry.onclick=()=>{load();showBrands()};grid.append(retry)
+   }
+   return
+  }
+  for(const [name] of catalog)grid.append(choice(name,true,brands.has(name),on=>on?brands.add(name):brands.delete(name),'brands'))
+ }
+ function draw(){
+  const [title,items,multi]=questions[step]
+  get('hunt-counter').textContent='Pergunta '+(step+1)+' de 7'
+  get('hunt-progress').value=step+1
+  get('hunt-question').textContent=title
+  get('hunt-next').textContent=step===6?'Finalizar':'Continuar'
+  const opts=get('hunt-options')
+  opts.replaceChildren()
+  if(!step){
+   const input=document.createElement('input')
+   input.placeholder='Seu nome ou apelido';input.maxLength=60;input.autocomplete='nickname'
+   input.setAttribute('aria-labelledby','hunt-question');input.value=asText(0)
+   input.oninput=()=>{answers[0]=[input.value];updateNext()}
+   opts.append(input)
+  }else{
+   if(multi){
+    const tip=document.createElement('small');tip.textContent='Selecione uma ou mais opções.';opts.append(tip)
+   }
+   for(const item of items)opts.append(choice(item,multi,answers[step].includes(item),on=>{
+    const none='Não tenho preferência'
+    if(!multi)answers[step]=[item]
+    else if(!on)answers[step]=answers[step].filter(x=>x!==item)
+    else if(item===none)answers[step]=[none]
+    else answers[step]=answers[step].filter(x=>x!==none).concat(item)
+    if(multi)for(const input of opts.querySelectorAll('input'))input.checked=answers[step].includes(input.value)
+    if(step===3){
+     if(item==='Não')brands.clear()
+     else load()
+     showBrands()
+    }
+   },'profile-'+step))
+  }
+  get('hunt-brands').hidden=true
+  if(step===3)showBrands()
+  updateNext();display(guided)
+ }
  function compose(){
-  const current=draft(),cars=picks.slice()
+  const current=draft()
+  cars=picks.slice()
   if(current&&!cars.includes(current))cars.push(current)
-  const message=['Olá! Tenho interesse no CarHunter.',cars.length===1?'Procuro: '+cars[0]:cars.length?'Modelos de interesse:\n'+cars.map((v,i)=>(i+1)+'. '+v).join('\n'):'',budget.value.trim()?'Orçamento: '+budget.value.trim():'','Podemos conversar sobre a busca?']
-  link.href='https://wa.me/5581920085098?text='+encodeURIComponent(message.filter(Boolean).join('\n'))
+ }
+ function message(){
+  const name=(mode==='known'?get('hunt-name').value:asText(0)).trim()
+  const body=mode==='known'?[
+   cars.length>1?'Modelos de interesse:\n'+cars.map((v,i)=>(i+1)+'. '+v).join('\n'):'Procuro: '+cars[0],
+   budget.value&&'Orçamento: '+budget.value
+  ]:[
+   'Primeiro carro: '+asText(1),'Carroceria: '+asText(2),
+   'Marcas: '+(asText(3)==='Sim'?[...brands].join(', '):'Sem preferência'),
+   'Orçamento: '+asText(4),'Câmbio: '+asText(5),
+   'Prioridades:\n'+answers[6].map(v=>'• '+v).join('\n')
+  ]
+  return ['Olá! Tenho interesse no CarHunter da INSPECAR.','','Pode me chamar de '+name+'.',...body.filter(Boolean)].join('\n')
+ }
+ function openReview(){
+  get('hunt-overview').textContent=message()
+  get('hunt-feedback').textContent=''
+  link.textContent=cfg?.me?'Enviar pelo WhatsApp':'Entrar com Google para enviar'
+  display(review)
+ }
+ function resumeHunter(){
+  panel.close()
+  openReview()
+  link.focus({preventScroll:true})
+ }
+ resumeHunter.forHunter=true
+ async function finish(send){
+  if(busy)return
+  busy=true;link.disabled=true
+  const feedback=get('hunt-feedback')
+  feedback.textContent=''
+  try{
+   const response=await fetch('/api/carhunter/whatsapp',{cache:'no-store'})
+   if(response.status===401){
+    await setup()
+    if(!cfg.me){auth(resumeHunter);return}
+    openReview();return
+   }
+   if(!response.ok)throw Error()
+   const {url}=await response.json()
+   if(!/^https:\/\/wa\.me\/\d+$/.test(url))throw Error()
+   if(send)location.assign(url+'?text='+encodeURIComponent(message()))
+   else link.textContent='Enviar pelo WhatsApp'
+  }catch{feedback.textContent='Não foi possível confirmar o acesso. Tente novamente.'}
+  finally{busy=false;link.disabled=false}
+ }
+ function finalize(){openReview();finish(false)}
+ link.onclick=()=>finish(true)
+ get('hunt-edit').onclick=()=>mode==='known'?display(known):draw()
+ get('know-car').onclick=()=>{mode='known';display(known);load()}
+ get('need-help').onclick=()=>{mode='guided';step=0;draw()}
+ get('know-back').onclick=()=>display(menu)
+ get('hunt-back').onclick=()=>{if(step===0)display(menu);else{step--;draw()}}
+ guided.onsubmit=e=>{
+  e.preventDefault()
+  if(get('hunt-next').disabled)return
+  if(step===6)finalize();else{step++;draw()}
+ }
+ get('known-finish').onclick=()=>{
+  if(!get('hunt-name').value.trim()){status.textContent='Informe seu nome ou apelido.';get('hunt-name').focus();return}
+  if(!picks.length||draft()){
+   if(!make.value.trim()||!model.value.trim()){
+    status.textContent='Informe a marca e o modelo.';(!make.value.trim()?make:model).focus();return
+   }
+  }
+  compose();status.textContent='';finalize()
  }
  function render(){
   list.replaceChildren()
@@ -85,7 +234,7 @@ function setupCarHunter(){
   if(!picks.includes(name))picks.push(name)
   fields.forEach(f=>{f.value='';close(f)});status.textContent='';render();make.focus()
  }
- budget.addEventListener('input',compose);link.addEventListener('click',compose)
+
  if('IntersectionObserver' in window){
   const io=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){io.disconnect();load()}},{rootMargin:'300px'})
   io.observe(area)
@@ -211,7 +360,7 @@ async function googleButton(after){
    if(!current())return
    try{
     const result=await api('google',{credential,attempt})
-    if(['admin','inspector'].includes(result.role))return location.replace('/admin')
+    if(!after.forHunter&&['admin','inspector'].includes(result.role))return location.replace('/admin')
     await setup()
     if(current())await after()
    }catch(e){
