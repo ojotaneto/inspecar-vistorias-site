@@ -117,7 +117,7 @@ function render(){
  }
  if(tab==='visits'){
  const x=D.visits.find(x=>x.id===selected)||{}
- if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><a class="cta" href="/contratos-admin">Criar link de contratação</a><details class="panel"><summary>Nova vistoria Avulsa</summary><div id="internal-form"></div></details>'+((D.pendingVisits||[]).length?'<h2>Links em andamento</h2>'+table('Data|Serviço|Situação|',D.pendingVisits.map(x=>[x.day?x.day.split('-').reverse().join('/'):'A definir',x.kind==='visita'?'CarHunter':prod(x.kind),'Link criado · #'+esc(x.id.slice(0,8)),'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>'])):'')+'<h2>Vistorias</h2>'+visitTable(D.visits);internalForm();return}
+ if(!x.id){v.innerHTML='<h2>Nova vistoria</h2><p>Envie o link para o cliente preencher os dados e assinar o contrato.</p><div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:16px"><a class="cta" href="/contratos-admin">Criar link de contratação</a><button class="cta" type="button" id="new-internal" aria-expanded="false" aria-controls="internal-form">Nova vistoria avulsa</button></div><div hidden class="panel" id="internal-form"></div>'+((D.pendingVisits||[]).length?'<h2>Links em andamento</h2>'+table('Data|Serviço|Situação|',D.pendingVisits.map(x=>[x.day?x.day.split('-').reverse().join('/'):'A definir',x.kind==='visita'?'CarHunter':prod(x.kind),'Link criado · #'+esc(x.id.slice(0,8)),'<a class="minor" href="/vistoria?id='+encodeURIComponent(x.id)+'">Gerenciar</a>'])):'')+'<h2>Vistorias</h2>'+visitTable(D.visits);internalForm();return}
  v.innerHTML='<h2>'+(x.id?'Editar vistoria':'Nova vistoria')+'</h2>'+(x.id?'<a class="minor" href="/contratos-admin?target='+encodeURIComponent(x.id)+'">Contratos e assinaturas</a>':'')+form('/admin/visit',users(x.user)+inp('plate','Placa',x.plate)+select('service','Serviço',[['cautelar','Cautelar'],['completa','Mecânica']],x.service)+inp('day','Data',x.day||today(),'date')+select('status','Situação',x.status==='Realizada'?['Realizada']:['Agendada'],x.status)+'<label>Vínculo<select name="caseId"><option value="">Avulsa</option>'+D.cases.map(c=>'<option value="'+c.id+'" '+(x.caseId===c.id?'selected':'')+'>'+client(c.user)+' • '+esc(c.wish)+'</option>').join('')+'</select></label>'+inp('notes','Observações',x.notes,'text',''),'Salvar vistoria',x.id)+visitTable(D.visits)
  if(x.id&&x.status!=='Liberada'){
  const orders=D.orders.filter(o=>o.ref===x.id&&o.status!=='expirada')
@@ -232,7 +232,11 @@ window.addEventListener('storage',async e=>{
 })
 
 function internalForm(){
- const host=$('internal-form')
+ const host=$('internal-form'),toggle=$('new-internal')
+ toggle.onclick=()=>{
+  host.hidden=!host.hidden
+  toggle.setAttribute('aria-expanded',String(!host.hidden))
+ }
  host.innerHTML=`<p>Uso exclusivo do administrador. Sem contrato, assinatura ou envio automático ao cliente.</p>
  <form>
  <label>Placa<input name="plate" maxlength="10" required></label>
