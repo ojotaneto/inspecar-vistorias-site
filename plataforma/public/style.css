@@ -722,3 +722,57 @@ progress{width:100%;height:6px;accent-color:var(--orange)}
  #carhunter .bio{gap:14px;font-size:1rem}
  #carhunter .bio img{width:64px;height:64px}
 }
+
+/* Comparação de serviços no celular */
+#servicos .only-phone,.service-pick{display:none}
+@media screen and (max-width:760px){
+ #servicos{scroll-margin-top:calc(var(--service-header,66px) - 88px)}
+ #servicos{padding-block:20px 32px}
+ #servicos .compareHead{max-width:560px;margin:auto}
+ #servicos .compareHead .label{gap:5px;margin-bottom:8px}
+ #servicos .compareHead .label:before{margin-right:5px}
+ #servicos .compareHead h2{font-size:clamp(1.45rem,6.6vw,1.9rem);margin-bottom:5px}
+ #servicos .only-phone{display:block;font-size:.94rem}
+ #servicos .label .only-phone{font-size:inherit}
+ #servicos .wide-copy,#servicos .fine>span{display:none}
+ #servicos.compact-services .plans{margin:16px auto 14px;gap:10px;max-width:560px;grid-template-columns:1fr}
+ #servicos.compact-services .plans article{padding:0;border:0;background:none}
+ #servicos.compact-services .plans article>:not(.service-pick){display:none}
+ .service-pick{width:100%;display:grid;align-items:start;grid-template-columns:36px minmax(0,1fr) 16px;gap:11px;text-align:left;padding:13px 12px;border-radius:16px;background:var(--surface);border:1px solid #3a3e43}
+ #completa .service-pick,.service-pick:is(:hover,:focus-visible){border-color:var(--orange)}
+ .pick-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:#e85d2515;color:#ff854c}
+ .pick-icon svg{width:22px;height:22px}
+ .service-pick>svg{align-self:center;justify-self:center;color:#ff8a52;stroke-width:2}
+ .pick-copy{display:grid;gap:4px}
+ .pick-copy b{font-size:1.03rem;line-height:1.25;letter-spacing:-.025em}
+ .pick-copy span{font-weight:400;font-size:.9rem;color:var(--sub);line-height:1.38}
+ .pick-copy strong{font-size:1.16rem;line-height:1.35;letter-spacing:-.02em;margin-top:2px}
+ .service-help{max-width:560px;margin:auto;text-align:center}
+ .service-help p{font-size:.875rem;padding:2px 0 16px;border-bottom:1px solid var(--line)}
+ .service-help a{display:inline-flex;align-items:center;gap:8px;min-height:48px;margin-top:6px}
+ #servicos .fine{border:0;padding:0;align-items:center}
+ #servicos .fine a{margin:0}
+}
+@media(max-width:360px){
+ .service-pick{padding:13px 10px;grid-template-columns:30px minmax(0,1fr) 12px;gap:8px}
+ .pick-icon{width:30px;height:30px}
+}
+#service-sheet{width:min(100%,560px);margin:auto auto 0;inset:auto 0 0;max-height:92vh;max-height:92dvh;border-radius:22px 22px 0 0;padding:0 20px calc(12px + env(safe-area-inset-bottom));border-bottom:none}
+.sheet-bar{display:flex;position:sticky;top:0;background:var(--surface);align-items:center;justify-content:space-between;gap:10px;padding:15px 0 10px;z-index:1}
+#service-name{font-size:1.32rem;margin:0;line-height:1.25}
+.sheet-bar button{display:grid;place-items:center;min-width:44px;height:44px;border-radius:50%;color:var(--sub);background:var(--raise)}
+.sheet-bar button:focus:not(:focus-visible){outline:0}
+.service-body p{font-size:.94rem}
+.service-body ul{list-style:none;padding:0;margin:16px 0;font-size:.95rem}
+.service-body li{padding:4px 0 4px 23px;position:relative}
+.service-body li:before{content:'✓';position:absolute;left:0;color:var(--orange);font-weight:700}
+.service-body dl{display:grid;grid-template-columns:1fr auto;gap:10px 14px;font-size:.91rem;border-top:1px solid var(--line);padding-top:16px;margin:20px 0}
+.service-body dd{margin:0;text-align:right;font-weight:700}
+.service-body dt{color:var(--sub)}
+.service-body dl>:nth-last-child(-n+2){font-size:1.1rem;color:var(--ink);font-weight:700;padding-top:5px}
+.service-body .cta,.service-back{width:100%;min-height:48px}
+.service-back{color:var(--light);margin-top:6px}
+@media(prefers-reduced-motion:no-preference){
+ #service-sheet[open]{animation:show-services .22s ease-out}
+ @keyframes show-services{from{transform:translateY(100%)}to{transform:translateY(0)}}
+}

@@ -542,3 +542,121 @@ async function contractView(id){
 }
 const linkedContract=new URLSearchParams(location.search).get('contrato')
 if(linkedContract&&/^[a-f0-9-]{36}$/.test(linkedContract))setup().then(()=>contractView(linkedContract)).catch(()=>{})
+
+// Mantém os mesmos preços, itens e destinos dos cartões de desktop.
+function setupServicePicker(){
+ const section=el('servicos'), plans=section.querySelector('.plans')
+ const header=document.querySelector("body > header")
+ if(header&&window.ResizeObserver){
+  const position=()=>section.style.setProperty("--service-header",(getComputedStyle(header).position==="sticky"?header.offsetHeight+1:88)+"px")
+  position();new ResizeObserver(position).observe(header)
+ }
+ const mobile=matchMedia('(max-width:760px)')
+ const sheet=el('service-sheet'),body=sheet.querySelector('.service-body')
+ const original=[...plans.children]
+ const descriptions={
+  completa:'Vistoria cautelar + vistoria mecânica com análise de quilometragem e mais de 500 itens vistoriados.',
+  cautelar:'Identificação de colisões, reparos estruturais e repinturas.',
+  busca:'Busca personalizada de veículos com vistorias completas ilimitadas.',
+  express:'Avaliação básica e superficial de 25 itens.'
+ }
+ const services=new Map()
+ for(const [id,description] of Object.entries(descriptions)){
+  const card=el(id)
+  const name=id==='completa'?'Vistoria Mecânica Completa':card.querySelector('h3').textContent
+  const raw=card.querySelector('.cost').textContent.replace(/^\s*R\$\s*/,'').trim()
+  if(!/^\d[\d.]*(,\d{2})?$/.test(raw))return
+  const [whole,cents='00']=raw.replaceAll('.','').split(',')
+  const price=Number(whole)*100+Number(cents)
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='service-pick'
+  button.setAttribute('aria-haspopup','dialog')
+  button.setAttribute('aria-controls',sheet.id)
+  button.innerHTML='<span class="pick-icon" aria-hidden="true"></span><span class="pick-copy"><b>'+clean(name)+'</b><span>'+clean(description)+'</span><strong>'+cash(price/100)+'</strong></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>'
+  button.firstChild.append(card.querySelector('.service-title svg').cloneNode(true))
+  const item={id,card,name,price,button}
+  services.set('#'+id,item)
+  button.onclick=()=>open(item)
+ }
+ function open({id,card,name,price}){
+  const hunt=id==='busca',fee=hunt?0:10000
+  el('service-name').textContent=name
+  body.replaceChildren()
+  const unit=card.querySelector('.unit').textContent.replace(/^por carro · /,'Duração de ')
+  const caption=document.createElement('p')
+  caption.textContent=hunt?'Busca personalizada · Sem taxa de deslocamento':unit
+  body.append(caption)
+  const list=document.createElement('ul')
+  // Os destaques resumem o texto expandido. Mostre cada verificação uma vez.
+  const extras={
+   completa:['Tudo da vistoria cautelar.','Mais de 500 itens vistoriados.','Motor, suspensão e freios.'],
+   busca:['Busca por perfil e orçamento','Vistorias completas ilimitadas','Mais de 500 itens por carro'],
+   cautelar:[],express:['Avaliação superficial de 25 itens']
+  }
+  for(const text of extras[id]){
+   const li=document.createElement('li')
+   li.textContent=text
+   list.append(li)
+  }
+  for(const li of card.querySelectorAll('details li'))list.append(li.cloneNode(true))
+  body.append(list)
+  if(id==='cautelar'){
+   const note=document.createElement('small')
+   note.textContent='Não inclui mecânica nem análise de quilometragem.'
+   body.append(note)
+  }else if(id!=='completa')body.append(card.querySelector('details small').cloneNode(true))
+  const totals=document.createElement('dl')
+  const rows=[['Valor do serviço',price]]
+  if(fee)rows.push(['Custos operacionais + deslocamento',fee])
+  rows.push(['Valor total',price+fee])
+  for(const [label,value] of rows){
+   const dt=document.createElement('dt'),dd=document.createElement('dd')
+   dt.textContent=label;dd.textContent=cash(value/100);totals.append(dt,dd)
+  }
+  const cta=card.querySelector(':scope > a').cloneNode(false)
+  cta.className='cta'
+  cta.textContent=hunt?'Contratar CarHunter':'Contratar pelo WhatsApp'
+  if(hunt)cta.addEventListener('click',dismiss)
+  body.append(totals,cta)
+  if(!sheet.open)sheet.showModal()
+  sheet.scrollTop=0
+ }
+ function dismiss(){
+  if(services.has(location.hash))history.replaceState(history.state,'','#servicos')
+  sheet.close()
+ }
+ sheet.querySelectorAll('button').forEach(b=>b.onclick=dismiss)
+ sheet.oncancel=e=>{e.preventDefault();dismiss()}
+ sheet.onclick=e=>{if(e.target===sheet&&e.clientY<sheet.getBoundingClientRect().top)dismiss()}
+ function follow(){
+  const item=services.get(location.hash)
+  if(!item){if(sheet.open)sheet.close();return}
+  if(mobile.matches){
+   section.scrollIntoView({behavior:'instant'})
+   item.button.focus({preventScroll:true})
+   open(item)
+  }else{
+   item.card.querySelector('details').open=true
+   item.card.scrollIntoView({behavior:'instant'})
+  }
+ }
+ function arrange(){
+  if(mobile.matches){
+   for(const item of services.values()){
+    item.card.prepend(item.button)
+    plans.append(item.card)
+   }
+  }else{
+   if(sheet.open)sheet.close()
+   for(const item of services.values())item.button.remove()
+   plans.append(...original)
+  }
+  section.classList.toggle('compact-services',mobile.matches)
+  follow()
+ }
+ mobile.addEventListener('change',arrange)
+ addEventListener('hashchange',follow)
+ arrange()
+}
+setupServicePicker()
