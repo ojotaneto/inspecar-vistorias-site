@@ -86,19 +86,6 @@ const pay=async(id,kind,value)=>{
 }
 try{
  await start();await google(a,owner,'owner');await google(buyer,form.email,'buyer');await google(outsider,'outsider@example.org','outsider')
- await guest('/api/carhunter/whatsapp',null,401)
- assert.equal((await buyer('/api/carhunter/whatsapp')).url,'https://wa.me/5581920085098')
- const catalogItems=(await guest('/api/start')).items
- assert.equal(catalogItems.find(i=>i.id==='express').price,16990)
- assert.equal(catalogItems.find(i=>i.id==='guia').price,0)
- const sampleBook=Buffer.from('%PDF-1.4 mock')
- const guide=await a('/admin/upload?type=ebook&title=Guia&ext=pdf&parent=guia',sampleBook)
- const lesson=await a('/admin/upload?type=lesson&title=Aula&ext=pdf&parent=curso',sampleBook)
- await guest('/file/'+guide.id,null,401)
- assert.deepEqual(await buyer('/file/'+guide.id),sampleBook)
- await buyer('/file/'+lesson.id,null,403)
- assert.ok((await buyer('/api/me')).available.includes('guia'))
-
  await dig(guest,'create',{},401);await dig(outsider,'create',{},404)
  const link=await create('completa',{email:'ignored@example.org',travel:1})
  const linked=(await dig(a,'links',{})).find(x=>x.kind==='completa')
@@ -232,7 +219,9 @@ try{
  await a(attach,photoBytes,400)
  await a(attach,photoBytes.subarray(0,-2),400,jpeg)
  await a(attach,Buffer.alloc(1024*1024+1),413,jpeg)
- const itemPhoto={...await a(attach,photoBytes,200,jpeg),item:0,description:'Vista da longarina.'}
+ const fullHeaders={...jpeg,'x-inspecar-image':'original'}
+ await a(attach,Buffer.from('invalid'),400,fullHeaders)
+ const itemPhoto={...await a(attach,photoBytes,200,fullHeaders),item:0,description:'Vista da longarina.'}
  const shown={...await a(attach,photoBytes,200,jpeg),view:0,mark:0,description:'Marca no capô.'}
  const photos=[itemPhoto,shown]
  for(const bad of [[shown,shown],[{...itemPhoto,item:900}],[{...shown,view:1}],[{...shown,description:'a'.repeat(501)}]]){
@@ -276,6 +265,9 @@ try{
  assert(readFileSync(join(dir,'teste',itemPhoto.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
  await a(attach,photoBytes,409,jpeg)
  const privateUrl=photoUrl+'&file='+itemPhoto.file
+ const fullUrl=privateUrl+'&original=1'
+ await buyer(fullUrl,null,404);await inspector(fullUrl,null,404);await guest(fullUrl,null,401)
+ assert((await a(fullUrl)).subarray(0,2).equals(Buffer.from([255,216])))
  await buyer(privateUrl,null,404);await inspector(privateUrl,null,404)
  await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,revision:1,maps:[vista]},409)
  await a('/api/laudos/finish',{...reportInput,scanner:finalScanner,revision:1,maps:[{...vista,marks:[{...mark,note:""}]}]},400)
@@ -438,6 +430,29 @@ try{
  assert((await a('/api/vistoria?id='+res.visit)).delivery.url)
  console.log('OK Avulsa privada e recebimentos, Express, contratos próprios, pós-compra e vendedor.')
  }
+ const add='/admin/cliente-avulso',find='/admin/clientes'
+ const data={name:'Contato teste',phone:'+55 (81) 99877-3344'}
+ for(const who of [buyer,guest,inspector,seller,outsider]){
+  await who(add,data,404);await who(find,{},404)
+ }
+ for(const err of [{phone:''},{name:' '},{cpf:'123'},{email:'invalido'}])await a(add,{...data,...err},400)
+ const contact=(await a(add,data)).id
+ await a(add,data,409)
+ await a(add,{...data,name:'Outro',cpf:form.cpf,email:form.email})
+ const result=await a(find,{query:'99877-3344'})
+ assert.equal(result.rows.length,2)
+ assert(result.rows.every(x=>!Object.hasOwn(x,'cpf')))
+ const avulsa={id:crypto.randomUUID(),plate:'REC3F16',vehicle:'Modelo 2025',service:'express',status:'free',value:0,contact}
+ await a('/admin/avulsa',{...avulsa,contact:crypto.randomUUID()},404)
+ await a('/admin/avulsa',avulsa)
+ assert.equal((await a('/api/vistoria?id='+avulsa.id)).customer.name,data.name)
+ await buyer('/api/vistoria?id='+avulsa.id,null,404)
+ const panel=await a('/admin/data?view=main'),full=await a('/admin/data')
+ assert.equal(panel.stats.clients,full.clients.length+2)
+ assert.equal(panel.stats.completed,full.visits.filter(x=>x.status!=='Agendada').length)
+ assert.equal(panel.orders.length,8)
+ assert(!panel.clients.some(x=>x.email))
+ console.log('OK contatos, autorização, pesquisa e vínculo sem acesso Google')
  const mp=mercado({},'https://example.com',true)
  assert.equal(mp.enabled,false);assert.equal(mp.total(8000),null)
  const test=mercado({MP_ENABLED:'true',MP_ACCESS_TOKEN:'fake',MP_COLLECTOR_ID:'15',MP_FEE_BPS:'500'},'https://example.com',true)

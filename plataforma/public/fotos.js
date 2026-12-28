@@ -10,30 +10,26 @@
  const url=(id,file)=>route(id)+'&file='+encodeURIComponent(file)
  function thumbnail(id,file,caption){
   const link=create('a','ev-preview')
-  link.href=url(id,file);link.target='_blank';link.rel='noopener noreferrer'
-  const img=create('img');img.loading='lazy';img.src=link.href;img.alt=caption
+  link.href=url(id,file)+'&original=1';link.target='_blank';link.rel='noopener noreferrer'
+  const img=create('img');img.loading='lazy';img.src=url(id,file);img.alt=caption
   link.append(img);return link
  }
  async function compress(file){
   if(file.size>32*1024*1024||!file.type.startsWith('image/')||file.type==='image/svg+xml')throw Error('Use uma foto de até 32 MB.')
-  let source
+  if(['image/jpeg','image/png','image/webp'].includes(file.type))return file
+  // Converter apenas formatos que o servidor não decodifica, sem redimensionar.
+  const img=new Image(),src=URL.createObjectURL(file)
   try{
-   try{source=await createImageBitmap(file,{imageOrientation:'from-image'})}
-   catch{
-    const img=new Image(),src=URL.createObjectURL(file)
-    try{img.src=src;await img.decode();source=img}finally{URL.revokeObjectURL(src)}
-   }
-   const canvas=create('canvas'),ctx=canvas.getContext('2d',{alpha:false})
-   for(const [side,quality] of [[1920,.83],[1920,.72],[1600,.7],[1280,.68]]){
-    const k=Math.min(1,side/Math.max(source.width,source.height))
-    canvas.width=Math.max(1,Math.round(source.width*k));canvas.height=Math.max(1,Math.round(source.height*k))
-    ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)
-    ctx.drawImage(source,0,0,canvas.width,canvas.height)
-    const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))
-    if(jpg&&jpg.size<=1024*1024){canvas.width=canvas.height=1;return jpg}
-   }
-  }catch{}finally{source?.close?.()}
-  throw Error('Não foi possível preparar esta foto. Tente uma imagem JPEG ou PNG.')
+   img.src=src;await img.decode()
+   if(img.naturalWidth*img.naturalHeight>50000000)throw Error()
+   const canvas=create('canvas')
+   canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+   canvas.getContext('2d').drawImage(img,0,0)
+   const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+   canvas.width=canvas.height=1
+   if(blob&&blob.size<=32*1024*1024)return blob
+  }catch{}finally{URL.revokeObjectURL(src)}
+  throw Error('Envie em JPEG, PNG ou WebP para preservar a resolução.')
  }
  const icons={
   camera:'M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
@@ -117,10 +113,10 @@
        notify('Preparando '+counter+'…')
        const jpeg=await compress(file)
        notify('Enviando '+counter+'…')
-       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000)
+       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),150000)
        let data
        try{
-        const r=await fetch(route(id)+'&revision='+revision,{method:'POST',body:jpeg,signal:controller.signal,cache:'no-store'})
+        const r=await fetch(route(id)+'&revision='+revision,{method:'POST',body:jpeg,headers:{'X-Inspecar-Image':'original'},signal:controller.signal,cache:'no-store'})
         data=await r.json()
         if(!r.ok||!data.file)throw Error(data.error||'Falha no envio.')
        }finally{clearTimeout(timer)}

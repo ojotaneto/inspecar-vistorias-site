@@ -78,7 +78,7 @@ try{
  await session()('/admin/listing',listing,404)
  await c('/admin/listing',listing,404)
  const record=await a('/admin/listing',listing)
- const img=await a('/admin/listing/photo?id='+record.id,Buffer.from('ffd8ff010203','hex'))
+ const img=await a('/admin/listing/photo?id='+record.id,Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z','base64'))
  const photo='/foto/'+img.id
  await c(photo,null,404);assert.equal((await c('/api/listings')).length,0)
  await a('/admin/listing',{...listing,...record,status:'Disponível'},400)
@@ -200,9 +200,9 @@ try{
  await confirm(course.id);await c('/file/'+lesson.id,null,206,{Range:'bytes=0-5'})
  await x('/file/'+lesson.id,null,403)
  const book=await a('/admin/upload?title=Ebook&type=ebook&ext=pdf&parent=guia',pdf)
- await confirm((await c('/api/buy',{id:'guia',expected:499})).id);await c('/file/'+book.id)
+ await c('/api/buy',{id:'guia',expected:499},400);await c('/file/'+book.id)
  await c('/api/buy',{id:'app',expected:1990},400)
- assert.equal((await a('/admin/data')).orders.filter(x=>x.paid).reduce((n,o)=>n+o.value,0),253379)
+ assert.equal((await a('/admin/data')).orders.filter(x=>x.paid).reduce((n,o)=>n+o.value,0),252880)
  console.log('OK • conta, acesso, consulta, sinal, saldo, laudo, CarHunter, preços, cursos, PDF e receita')
 }finally{child.kill();await new Promise(r=>child.once('exit',r));rmSync(dir,{recursive:true,force:true})}
 

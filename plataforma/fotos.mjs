@@ -1,3 +1,4 @@
+import {processPhoto} from './imagem.mjs'
 import {randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {unlinkSync} from 'node:fs'
@@ -44,13 +45,16 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
   file TEXT PRIMARY KEY,visit TEXT NOT NULL REFERENCES structured_reports(visit),actor TEXT NOT NULL,
   created INTEGER NOT NULL,w INTEGER NOT NULL,h INTEGER NOT NULL,bytes INTEGER NOT NULL,
   draft_revision INTEGER,position INTEGER,target TEXT);
+  CREATE TABLE IF NOT EXISTS photo_masters(
+    preview TEXT PRIMARY KEY REFERENCES report_photos(file) ON DELETE CASCADE,
+    storage TEXT UNIQUE NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS report_photos_visit ON report_photos(visit,position);`)
  const remove=file=>{try{unlinkSync(join(folder,file))}catch(e){if(e.code!=='ENOENT')console.warn('Verifique o armazenamento das fotos do laudo')}}
  function sweep(){
-  const expired=all('SELECT file FROM report_photos WHERE draft_revision IS NOT NULL AND created<?',Date.now()-86400000)
+  const expired=all('SELECT file,storage FROM report_photos LEFT JOIN photo_masters ON preview=file WHERE draft_revision IS NOT NULL AND created<?',Date.now()-86400000)
   if(!expired.length)return
   atomic(()=>{for(const x of expired)run('DELETE FROM report_photos WHERE file=?',x.file)})
-  expired.forEach(x=>remove(x.file))
+  expired.forEach(x=>{remove(x.file);if(x.storage)remove(x.storage)})
  }
  const cleanup=setInterval(sweep,3600000);cleanup.unref()
  const list=id=>all('SELECT file,target FROM report_photos WHERE visit=? AND position IS NOT NULL ORDER BY position',id)
@@ -58,27 +62,41 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
  async function upload(q,id,actor,revision,authorize){
   const allowed=()=>check(authorize()?.revision===revision,'A vistoria mudou. Atualize o painel antes de anexar fotos.',409)
   allowed()
-  check(q.headers['content-type']==='image/jpeg','Selecione uma fotografia.')
+  let full=null
+  if(q.headers['x-inspecar-image']==='original'){
+   full=await processPhoto(q,check)
+  }
+  if(!full)check(q.headers['content-type']==='image/jpeg','Selecione uma fotografia.')
   const chunks=[];let n=0
-  for await(const chunk of q){n+=chunk.length;check(n<=maxImage,'Foto maior que 1 MB após compressão.',413);chunks.push(chunk)}
+  if(!full)for await(const chunk of q){n+=chunk.length;check(n<=maxImage,'Foto maior que 1 MB após compressão.',413);chunks.push(chunk)}
   allowed()
-  const {w,h,data}=jpeg(Buffer.concat(chunks),check)
+  const {w,h,data}=jpeg(full?.preview||Buffer.concat(chunks),check)
   const used=one('SELECT count(*) AS n,coalesce(sum(bytes),0) AS size FROM report_photos WHERE visit=?',id)
   check(used.n<maxCount*2&&used.size+data.length<=maxTotal*2,'Limite temporário de envio atingido. Salve o rascunho.')
-  const file=randomUUID()
+  const file=randomUUID(),master=full?randomUUID():null
+  if(full){
+   const stored=one('SELECT sum(size) total FROM photo_masters JOIN report_photos ON preview=file WHERE visit=?',id)
+   check((stored.total||0)+full.main.length<=1536*MiB,'Limite de 1,5 GB de fotos por vistoria atingido.')
+  }
   vault.fileWrite(file,data)
-  try{run('INSERT INTO report_photos VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',file,id,actor,Date.now(),w,h,data.length,revision)}
-  catch(e){remove(file);throw e}
+  try{
+   if(master)vault.fileWrite(master,full.main)
+   atomic(()=>{
+    run('INSERT INTO report_photos VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',file,id,actor,Date.now(),w,h,data.length,revision)
+    if(master)run('INSERT INTO photo_masters VALUES(?,?,?,?)',file,master,full.mime,full.main.length)
+   })
+  }catch(e){remove(file);if(master)remove(master);throw e}
   return {file}
  }
- function download(id,file,r,actor){
+ function download(id,file,r,actor,original){
   check(one('SELECT 1 FROM report_photos WHERE visit=? AND file=? AND (position IS NOT NULL OR actor=?)',id,file,actor),'Foto indisponível',404)
-  const bytes=vault.fileRead(file)
-  r.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin'})
+  const full=original&&one('SELECT storage,mime FROM photo_masters WHERE preview=?',file)
+  const bytes=vault.fileRead(full?.storage||file)
+  r.writeHead(200,{'Content-Type':full?.mime||'image/jpeg','Content-Length':bytes.length,'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin'})
   r.end(bytes)
  }
  function prepare(id,actor,revision,input,checklist,views,final,removed=[]){
-  const stored=all('SELECT * FROM report_photos WHERE visit=?',id)
+  const stored=all('SELECT report_photos.*,storage FROM report_photos LEFT JOIN photo_masters ON preview=file WHERE visit=?',id)
   check(input!==undefined||!stored.some(x=>x.position!==null),'Este laudo tem fotos. Atualize o painel para continuar.',409)
   const requested=input===undefined?[]:input
   check(Array.isArray(requested)&&requested.length<=maxCount,'Até 150 fotos por laudo.')
@@ -114,7 +132,7 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
     for(const row of obsolete)run('DELETE FROM report_photos WHERE file=? AND visit=?',row.file,id)
     rows.forEach((row,index)=>run('UPDATE report_photos SET draft_revision=NULL,position=?,target=? WHERE file=? AND visit=?',index,JSON.stringify(row.target),row.file,id))
    },
-   clean(){obsolete.forEach(x=>remove(x.file))}
+   clean(){obsolete.forEach(x=>{remove(x.file);if(x.storage)remove(x.storage)})}
   }
  }
  return {upload,download,list,prepare}

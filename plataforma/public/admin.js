@@ -58,7 +58,7 @@ async function go(t=tab,id=''){
  const session=await req('/api/start')
 
  if(session.me?.role!=='admin')return location.reload()
- const result=await req('/admin/data')
+ const result=await req(['clients','main'].includes(t)?'/admin/data?view='+t:'/admin/data')
  if(version!==generation)return
  D=result;tab=t;selected=id
  $('adminNav').innerHTML=Object.entries(names).map(([id,n])=>'<button class="'+(id===t?'on':'')+'" onclick="go(\''+id+'\')">'+n+'</button>').join('')+'<a href="/laudos">Laudos, contratos e equipe</a><a target="_blank" href="/">Abrir site</a><button onclick="logout()">Sair</button>'
@@ -88,7 +88,7 @@ function render(){
  const v=$('view'),paid=D.orders.filter(o=>o.paid),vis=D.visits.filter(x=>x.status!=='Agendada')
  if(tab==='models')return VehicleModels.register(v,req)
  if(tab==='main'){
- v.innerHTML='<div class="shortcuts">'+button('Nova vistoria',"go('visits')")+button('Cadastrar veículo',"go('listings')")+'<a class="minor" href="/contratos-admin">Nova busca</a>'+'</div>'+metrics([['Recebido no mês',sum(paid.filter(o=>date(o.paid).slice(3)===date(Date.now()).slice(3)))],['Clientes',D.clients.length],['Vistorias realizadas',vis.length],['Buscas ativas',D.cases.filter(x=>!['Entregue','Cancelada'].includes(x.step)).length]])+'<h2>Últimos pagamentos e pedidos</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
+ v.innerHTML='<div class="shortcuts">'+button('Nova vistoria',"go('visits')")+button('Cadastrar veículo',"go('listings')")+'<a class="minor" href="/contratos-admin">Nova busca</a>'+'</div>'+metrics([['Recebido no mês',br(D.stats.income)],['Clientes',D.stats.clients],['Vistorias realizadas',D.stats.completed],['Buscas ativas',D.stats.searches]])+'<h2>Últimos pagamentos e pedidos</h2>'+orderTable(D.orders.slice(0,8))+'<h2>Próximas vistorias</h2>'+visitTable(D.visits.filter(x=>x.status==='Agendada').reverse());return
  }
  if(tab==='orders'){
  v.innerHTML='<form id="period">'+inp('from','De',today().slice(0,8)+'01','date')+inp('to','Até',today(),'date')+'<button class="cta">Filtrar</button></form><p>Recebimentos brutos pela data de confirmação. Pendências pela data de criação. Sem deduzir taxas ou estornos.</p><div id="ledger"></div>'
@@ -101,14 +101,28 @@ function render(){
  v.innerHTML='<div class="sheet"><div class="line"><div><h2>Loja de carros</h2><p id="storeStatus">'+(D.storeEnabled?'Ativada — visível no site.':'Desativada — oculta no site.')+'</p></div><button class="minor" type="button" id="storeToggle" onclick="toggleStore()">'+(D.storeEnabled?'Desativar loja de carros':'Ativar loja de carros')+'</button></div><p>O estoque e as fotos ficam salvos, mesmo com a loja desativada.</p></div><div class="line"><h2>'+(x.id?'Editar veículo':'Novo veículo')+'</h2>'+button('Novo cadastro',"go('listings')")+'</div><p>Somente sua conta gerencia a vitrine. Salve como rascunho para adicionar fotos antes de publicar.</p>'+
  form('/admin/listing',inp('name','Marca, modelo e versão',x.name)+inp('year','Ano',x.year,'number')+inp('km','Quilometragem',x.km,'number')+price('price','Preço',x.price)+inp('city','Cidade',x.city||'Recife')+select('category','Tipo',['Sedã','SUV','Hatch','Picape','Outro'],x.category)+select('status','Situação',['Rascunho','Disponível','Reservado','Vendido','Arquivado','Pausado'],x.status)+'<label><input name="checked" type="checkbox" '+(x.checked?'checked':'')+'> Confirmei a vistoria da Inspecar</label><label class="full">Descrição pública e resumo da vistoria, sem dados pessoais<textarea name="description" maxlength="1800" required>'+esc(x.description)+'</textarea></label>','Salvar veículo',x.id)
  if(x.id){
- v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 8 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img loading="lazy" alt="Foto do veículo" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
+ v.innerHTML+='<h2>Fotos de '+esc(x.name)+'</h2><p>A foto mais recente é a capa. Use fotos sem placas ou dados pessoais.</p>'+form('/admin/listing/photo','<label>JPEG, PNG ou WebP até 32 MB<input required type="file" name="file" accept="image/jpeg,image/png,image/webp"></label>','Enviar foto',x.id)+'<div class="layout">'+x.photos.map(photo=>'<div><img loading="lazy" alt="Foto do veículo" src="/foto/'+photo+'">'+button('Remover foto',"removePhoto('"+x.id+"','"+photo+"')")+'</div>').join('')+'</div>'
  }
  v.innerHTML+='<h2>Estoque</h2>'+table('Veículo|Ano|Preço|Situação|Fotos|',D.listings.map(c=>[esc(c.name),c.year,br(c.price),c.status,c.photos.length,listingActions(c)]))
  return
  }
  if(tab==='clients'){
- v.innerHTML='<input id="search" type="search" aria-label="Buscar cliente" placeholder="Buscar por nome ou e-mail"><div id="list"></div><h2>Vendedores cadastrados</h2>'+table('Nome|E-mail Google|Cadastro',(D.sellers||[]).map(x=>[esc(x.name),esc(x.email),date(x.created)]))
- $('search').oninput=()=>{$('list').innerHTML=table('Cliente|E-mail|Cadastro|Vistorias|Total pago',D.clients.filter(x=>(x.name+x.email).toLowerCase().includes($('search').value.toLowerCase())).map(x=>[esc(x.name),esc(x.email),date(x.created),vis.filter(z=>z.user===x.id).length,sum(paid.filter(o=>o.user===x.id))]))};$('search').oninput();return
+  v.innerHTML='<button class="cta" type="button" id="add-contact" aria-controls="contact-form" aria-expanded="false">Cadastrar cliente avulso</button>'+
+   '<div id="contact-form" hidden style="margin:16px 0">'+form('/admin/cliente-avulso',
+    inp('name','Nome','','text','required maxlength="150" autocomplete="off"')+
+    inp('phone','Telefone com DDD','','tel','required maxlength="32" autocomplete="off"')+
+    inp('cpf','CPF (opcional)','','text','inputmode="numeric" maxlength="18" autocomplete="off"')+
+    inp('email','E-mail (opcional)','','email','maxlength="200" autocomplete="off"'),'Salvar cliente')+'</div>'+
+   '<input style="display:block;margin:20px 0 12px" id="search" type="search" aria-label="Buscar cliente" placeholder="Buscar por nome, telefone ou e-mail"><div id="list"></div><h2>Vendedores cadastrados</h2>'+
+   table('Nome|E-mail Google|Cadastro',(D.sellers||[]).map(x=>[esc(x.name),esc(x.email),date(x.created)]))
+  const formBox=$('contact-form')
+  $('add-contact').onclick=e=>{
+   formBox.hidden=!formBox.hidden
+   e.currentTarget.setAttribute('aria-expanded',String(!formBox.hidden))
+   if(!formBox.hidden)formBox.querySelector('input').focus()
+  }
+  browseContacts($('search'),$('list'))
+  return
  }
  if(tab==='prices'||tab==='library'){
  const library=tab==='library'
@@ -223,7 +237,7 @@ window.addEventListener('storage',async e=>{
  if(e.key!=='inspecar-receipt'||!['main','orders'].includes(tab))return
  const current=generation
  try{
-  const fresh=await req('/admin/data')
+  const fresh=await req(tab==='main'?'/admin/data?view=main':'/admin/data')
   if(current!==generation)return
   D=fresh
   if(tab==='orders'&&$('period'))$('period').onsubmit()
@@ -243,7 +257,9 @@ function internalForm(){
  <label>Marca, modelo e ano<input name="vehicle" maxlength="150" required></label>
  <label>Serviço<select name="service"><option value="express">Express</option><option value="cautelar">Cautelar</option><option value="completa">Mecânica completa</option></select></label>
  <label>Observações internas<textarea name="notes" maxlength="1200"></textarea></label>
- <label>Adicionar dados do cliente<select name="add"><option value="">Não</option><option value="yes">Sim</option></select></label>
+ <label>Adicionar dados do cliente<select name="add"><option value="">Não</option><option value="yes">Preencher agora</option><option value="saved">Selecionar cliente avulso</option></select></label>
+ <div class="full" hidden id="saved-box"><label>Buscar cliente avulso<input type="search" id="saved-query" placeholder="Nome ou telefone"></label>
+ <div id="saved-results"></div></div>
  <label>Nome do cliente<input name="customerName" maxlength="150" required></label>
  <label>WhatsApp com DDD<input name="phone" type="tel" required></label>
  <label>CPF opcional<input name="cpf" maxlength="18"></label>
@@ -253,6 +269,7 @@ function internalForm(){
  <label>Recebido por<select required name="payment"><option value="">Selecione</option><option value="pix">Pix</option><option value="maquineta">Cartão</option><option value="cash">Dinheiro</option><option value="mixed">Pagamento combinado</option></select></label>
  <button class="cta">Criar vistoria Avulsa</button></form>`
  const f=host.querySelector('form'),fields=f.elements,id=crypto.randomUUID()
+ let loaded=false
  function show(key,on){
   const input=fields.namedItem(key)
   input.disabled=!on
@@ -261,6 +278,10 @@ function internalForm(){
  }
  f.onchange=()=>{
   for(const key of ['customerName','phone','cpf','email'])show(key,fields.add.value==='yes')
+  const saved=fields.add.value==='saved'
+  $('saved-box').hidden=!saved
+  if(saved&&!loaded){loaded=true;browseContacts($('saved-query'),$('saved-results'),true)}
+  if(fields.contact){fields.contact.disabled=!saved;fields.contact.required=saved}
   show('value',['paid','pending'].includes(fields.status.value))
   show('payment',fields.status.value==='paid')
  }
@@ -269,8 +290,12 @@ function internalForm(){
   e.preventDefault()
   const b=Object.fromEntries(new FormData(f))
   const data={id,plate:b.plate,vehicle:b.vehicle,service:b.service,notes:b.notes.trim(),status:b.status,value:Math.round(Number(b.value||0)*100),method:b.payment}
-  if(b.add)data.customer={name:b.customerName,phone:b.phone,cpf:b.cpf,email:b.email}
-  const btn=f.querySelector('button')
+  if(b.add==='saved'){
+   if(!b.contact)return tell('Selecione o cliente avulso.')
+   data.contact=b.contact
+  }
+  if(b.add==='yes')data.customer={name:b.customerName,phone:b.phone,cpf:b.cpf,email:b.email}
+  const btn=f.querySelector('button.cta')
   if(btn.disabled)return
   btn.disabled=true
   try{
@@ -280,4 +305,33 @@ function internalForm(){
   }catch(err){tell(err.message)}
   finally{btn.disabled=false}
  }
+}
+
+function browseContacts(input,host,manual=false){
+ let version=0,timer
+ async function loadPage(offset=0){
+  const ticket=++version
+  host.textContent='Buscando clientes…'
+  try{
+   const {rows,more}=await req('/admin/clientes',{query:input.value,offset,manual})
+   if(ticket!==version||!host.isConnected)return
+   if(manual){
+    host.innerHTML=select('contact','Cliente avulso',[['',rows.length?'Selecione':'Nenhum cliente encontrado'],...rows.map(x=>[x.id,x.name+' · '+x.phone])])
+    const field=host.querySelector('select')
+    field.disabled=$('saved-box').hidden
+   }else{
+    host.innerHTML=table('Cliente|Telefone|E-mail|Cadastro|Vistorias|Total pago',rows.map(x=>[
+     esc(x.name)+(x.manual?'<small>Avulso</small>':''),esc(x.phone||'—'),esc(x.email||'—'),date(x.created),x.n,br(x.total)]))
+   }
+   for(const [active,text,delta] of [[offset>0,'Anterior',-30],[more,'Próxima',30]]){
+    if(!active)continue
+    const b=document.createElement('button')
+    b.type='button';b.className='minor';b.textContent=text
+    b.onclick=()=>loadPage(offset+delta)
+    host.append(b)
+   }
+  }catch(err){if(ticket===version)host.textContent=err.message}
+ }
+ input.oninput=()=>{++version;host.textContent='Buscando clientes…';clearTimeout(timer);timer=setTimeout(loadPage,240)}
+ loadPage()
 }

@@ -1,3 +1,6 @@
+import {attachments} from './anexos.mjs'
+import {processPhoto} from './imagem.mjs'
+import {directory} from './clientes.mjs'
 import {visitPanel} from './painel.mjs'
 import {VISIT_FEE} from './digital.mjs'
 import {mercado} from './mercado.mjs'
@@ -24,6 +27,7 @@ const folder=(env.DATA_DIR||'./dados')+'/'+(live||catalog?'real':'teste')
 mkdirSync(folder,{recursive:true,mode:0o700})
 const vault=openVault(folder,{secure})
 const db=vault
+const media=attachments({db,vault,folder})
 const run=(sql,...args)=>db.prepare(sql).run(...args),one=(s,...a)=>db.prepare(s).get(...a),all=(s,...a)=>db.prepare(s).all(...a)
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,hash TEXT,role TEXT,created INTEGER);
@@ -134,7 +138,8 @@ function internalVisit(ctx,b){
  check(!one('SELECT id FROM visits WHERE id=?',id)&&!contracts.digitalTarget(id),'Vistoria já cadastrada. Atualize a lista.',409)
  const service=b.service,number=plate(b.plate),vehicle=txt(b.vehicle,150),notes=b.notes?txt(b.notes,1200):''
  check(['cautelar','completa','express'].includes(service),'Serviço inválido')
- const customer={}
+ check(!(b.contact&&b.customer),'Escolha apenas um cliente.')
+ const customer=b.contact?contacts.get(b.contact):{}
  if(b.customer){
   customer.name=txt(b.customer.name,150)
   customer.phone=whatsapp(b.customer.phone)
@@ -149,12 +154,13 @@ function internalVisit(ctx,b){
  const insert=()=>{
   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada','',NULL)",id,user,number,service,day,notes)
   run('INSERT INTO internal_visits VALUES(?,?,?)',id,vehicle,JSON.stringify(customer))
+  if(b.contact)run('INSERT INTO manual_visits VALUES(?,?)',id,b.contact)
   laudos.prepare(id)
   if(status==='pending')run("INSERT INTO orders VALUES(?,?,?,?,?,?,'pendente',?,NULL,NULL,NULL,?)",uid(),user,'avulsa',label,amount,number,at,id)
  }
  if(status==='paid'){
   ctx.insert=insert
-  ctx.snapshot={customer,vehicle,notes,service}
+  ctx.snapshot={customer,contact:b.contact,vehicle,notes,service}
   ctx.internalName=customer.name||'Uso interno'
   const result=recordReceipt(ctx,b,user,id,'avulsa',label,amount,number)
   return b.preview?result:{id}
@@ -446,8 +452,8 @@ const server=http.createServer(async(q,r)=>{
  const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado','Vendido')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
  if(path.startsWith('/foto/')&&!post){
  check(owner||storeEnabled(),'Foto indisponível',404)
- const pic=one("SELECT mime,bytes FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado','Vendido')))",path.slice(6),Number(owner))
- check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(pic.bytes)
+ const pic=one("SELECT mime,storage FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado','Vendido')))",path.slice(6),Number(owner))
+ check(pic,'Foto indisponível',404);r.setHeader('Content-Type',pic.mime);return r.end(vault.fileRead(pic.storage))
  }
  if(path==='/api/listings'&&!post)return send(storeEnabled()?listCars(false):[])
  if(path==='/api/start')return send({me,live,catalog,storeEnabled:storeEnabled(),google:!!googleId,items:all('SELECT *, (SELECT count(*) FROM files WHERE parent=items.id) ready FROM items WHERE published=1')})
@@ -467,16 +473,35 @@ const server=http.createServer(async(q,r)=>{
  if(post&&path==='/admin/listing/photo'){
  const id=url.searchParams.get('id')
  check(one('SELECT id FROM listings WHERE id=?',id),'Selecione um anúncio')
- let total=0;const chunks=[]
- for await(const part of q){total+=part.length;check(total<=8*1024*1024,'A foto deve ter até 8 MB');chunks.push(part)}
- const file=Buffer.concat(chunks),head=file.subarray(0,8).toString('hex')
- const mime=head.startsWith('ffd8ff')?'image/jpeg':head==='89504e470d0a1a0a'?'image/png':file.toString('ascii',0,4)==='RIFF'&&file.toString('ascii',8,12)==='WEBP'?'image/webp':null
- check(mime,'Use JPEG, PNG ou WebP')
+ const {main,mime}=await processPhoto(q,check)
+ check(sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente.',403)
+ check(one('SELECT id FROM listings WHERE id=?',id),'Anúncio removido.',404)
  check(one('SELECT count(*) n FROM photos WHERE listing=?',id).n<12,'Limite de 12 fotos')
- const photo=uid();run('INSERT INTO photos VALUES(?,?,?,?)',photo,id,mime,file);return send({id:photo})
+ const photo=uid(),storage=media.write(main)
+ try{run("INSERT INTO photos(id,listing,mime,bytes,storage) VALUES(?,?,?,X'',?)",photo,id,mime,storage)}
+ catch(e){media.drop(storage);throw e}
+ return send({id:photo})
  }
  if(path==='/admin/upload'&&post)return send(await upload(q,url.searchParams))
- if(path==='/admin/data')return send({internal:all("SELECT visit,json_extract(customer,'$.name') name FROM internal_visits"),pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data'&&url.searchParams.get('view')==='main'){
+  const now=new Date(Date.now()-10800000),ym=[now.getUTCFullYear(),now.getUTCMonth()]
+  const start=Date.UTC(...ym,1,3),end=Date.UTC(ym[0],ym[1]+1,1,3)
+  const stats=one(`SELECT
+   (SELECT coalesce(sum(value),0) FROM orders WHERE paid>=? AND paid<?) income,
+   (SELECT count(*) FROM users WHERE role='client')+(SELECT count(*) FROM manual_clients) clients,
+   (SELECT count(*) FROM visits WHERE status<>'Agendada') completed,
+   (SELECT count(*) FROM cases WHERE step NOT IN ('Entregue','Cancelada')) searches`,start,end)
+  const visits=all("SELECT id,user,plate,day,service,caseId,status FROM visits WHERE status='Agendada' ORDER BY day DESC")
+  const orders=all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC LIMIT 8')
+  const clients=all(`SELECT id,name FROM users WHERE role='client' AND id IN (
+   SELECT user FROM visits WHERE status='Agendada' UNION SELECT user FROM (SELECT user FROM orders ORDER BY created DESC LIMIT 8))`)
+  const internal=all(`SELECT visit,json_extract(customer,'$.name') name FROM internal_visits WHERE visit IN (
+   SELECT id FROM visits WHERE status='Agendada' UNION SELECT ref FROM (SELECT ref FROM orders ORDER BY created DESC LIMIT 8))`)
+  const digital=all("SELECT i.id FROM intake i JOIN visits v ON v.id=i.id WHERE v.status='Agendada' AND i.done=1").map(r=>r.id)
+  return send({live,catalog,stats,orders,visits,internal,clients,digital,items:all('SELECT id,title FROM items')})
+ }
+ if(path==='/admin/data'&&url.searchParams.get('view')==='clients')return send({live,catalog,orders:[],visits:[],sellers:all("SELECT name,email,created FROM users WHERE role='seller' ORDER BY created DESC")})
+ if(path==='/admin/data')return send({manualCount:one('SELECT count(*) n FROM manual_clients').n,internal:all("SELECT visit,json_extract(customer,'$.name') name FROM internal_visits"),pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
  const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal,r.method FROM orders o LEFT JOIN card_orders c ON c.id=o.id LEFT JOIN receipts r ON r.order_id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id).map(o=>outside(o.kind)?{...o,pix:null,cardUrl:null,cardTotal:null}:o)
@@ -484,6 +509,12 @@ const server=http.createServer(async(q,r)=>{
  }
  check(post,'Rota inexistente',404)
  const b=await read(q)
+ if(path.startsWith('/admin/'))check(owner&&sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente.',403)
+ if(path==='/admin/clientes' || path==='/admin/cliente-avulso'){
+  check(owner&&sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente no painel.',403)
+  check(b&&typeof b==='object'&&!Array.isArray(b),'Cadastro inválido.')
+  return send(path==='/admin/clientes'?contacts.page(b):contacts.add(b))
+ }
  const internal=['/admin/avulsa','/admin/avulsa/receive'].includes(path)
  const receiving=internal||path==='/admin/receipt'||path==='/admin/bill'||path==='/admin/receipt/cancel'
  const ctx=receiving?{actor:me,session,path}:null
@@ -510,9 +541,11 @@ const server=http.createServer(async(q,r)=>{
  check(listing,'Anúncio inexistente',404)
  check(['pause','resume','sold','delete'].includes(b.action),'Ação inválida')
  if(b.action==='delete'){
+ const oldPhotos=all('SELECT storage FROM photos WHERE listing=?',id)
  db.exec('BEGIN IMMEDIATE')
  try{run('DELETE FROM photos WHERE listing=?',id);run('DELETE FROM listings WHERE id=?',id);db.exec('COMMIT')}
  catch(e){db.exec('ROLLBACK');throw e}
+ for(const p of oldPhotos)media.drop(p.storage)
  }else{
  const status={pause:'Pausado',resume:'Disponível',sold:'Vendido'}[b.action]
  check(status==='Pausado'||listing.checked===1,'Confirme a vistoria antes de publicar.')
@@ -521,7 +554,8 @@ const server=http.createServer(async(q,r)=>{
  return send({id})
  }
  if(path==='/admin/listing/remove-photo'){
- run('DELETE FROM photos WHERE id=? AND listing=?',txt(b.photo),txt(b.id));return send({})
+ const prev=one('SELECT storage FROM photos WHERE id=? AND listing=?',txt(b.photo),txt(b.id))
+ run('DELETE FROM photos WHERE id=? AND listing=?',b.photo,b.id);media.drop(prev?.storage);return send({})
  }
  if(path==='/admin/listing'){
  const id=b.id||uid()
@@ -646,6 +680,8 @@ const server=http.createServer(async(q,r)=>{
  }catch(e){if(!e.codeHTTP&&!live&&!secure)console.error(e);if(!r.headersSent){r.writeHead(e.codeHTTP||500,{'Content-Type':'application/json'});r.end(JSON.stringify({error:e.codeHTTP?e.message:'Operação não concluída. Verifique os dados.'}))}else r.destroy()}
 })
 db.exec('CREATE TABLE IF NOT EXISTS agreements(visit TEXT PRIMARY KEY,credit TEXT UNIQUE,price INTEGER,deposit INTEGER,travel INTEGER,proof TEXT,at INTEGER)')
+const contacts=directory({db,run,one,all,check,txt})
+media.migrate()
 vault.activate()
 setInterval(()=>{const now=Date.now()
  for(const [key,s] of challenges)if(s.until<=now)challenges.delete(key)

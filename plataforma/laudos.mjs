@@ -1,3 +1,4 @@
+import {attachments} from './anexos.mjs'
 import {randomUUID as uid,createHash} from 'node:crypto'
 import {writeFileSync,unlinkSync,readFileSync} from 'node:fs'
 import {reportScanner} from './scanner.mjs'
@@ -54,6 +55,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  const audit=(visit,actor,event,detail='')=>run('INSERT INTO inspection_audit VALUES(?,?,?,?,?,?)',uid(),visit,actor,event,detail,Date.now())
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const scanner=reportScanner({db,one,all,run,check,folder,vault,atomic})
+ const media=attachments({db,vault,folder})
  const photos=reportPhotos({db,one,all,run,check,folder,vault,atomic})
  db.exec('CREATE TABLE IF NOT EXISTS vehicle_models(id TEXT PRIMARY KEY, name TEXT NOT NULL, meta TEXT NOT NULL)')
  const maps=reportMaps({db,run,one,folder,vault,check})
@@ -151,7 +153,7 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
    check(revision!==null&&/^\d+$/.test(revision))
    return send(await photos.upload(q,id,actor,Number(revision),authorize))
   }
-  if(file)return photos.download(id,file,r,actor)
+  if(file)return photos.download(id,file,r,actor,url.searchParams.get('original')==='1')
   return send({photos:photos.list(id)})
  }
  if(path==='/api/laudos/mapas'&&!post){
@@ -168,11 +170,25 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
  if(path==='/api/laudos/document'){
   const id=url.searchParams.get('id'),kind=url.searchParams.get('kind'),v=visit(id),j=job(id)
   check(v&&j?.contract&&(owner||(me?.role==='client'&&v.user===me.id&&['original','signed'].includes(kind))),'Documento indisponível',404)
-  if(!post){let b=kind==='original'?Buffer.from(one("SELECT bytes FROM inspection_documents WHERE visit=? AND kind='original'",id).bytes):one('SELECT bytes FROM inspection_documents WHERE visit=? AND kind=?',id,kind)?.bytes;check(b,'Documento não encontrado',404);return download(r,b,'inspecar-'+kind,kind==='original'&&url.searchParams.get('preview')==='1')}
+  if(!post){const doc=one('SELECT storage,hash FROM inspection_documents WHERE visit=? AND kind=?',id,kind)
+   check(doc?.storage,'Documento não encontrado',404)
+   const b=vault.fileRead(doc.storage)
+   check(sha(b)===doc.hash,'Falha de integridade do documento.',500)
+   return download(r,b,'inspecar-'+kind,kind==='original'&&url.searchParams.get('preview')==='1')}
   check(kind!=='original'&&JSON.parse(j.required).includes(kind)&&(!j.verified&&!report(id)),'Documentos bloqueados ou tipo inválido')
   const b=await upload(q)
   if(kind==='signed')check(b.includes(Buffer.from('/ByteRange'))&&b.includes(Buffer.from('/Contents')),'O PDF não contém campos de assinatura digital reconhecíveis. Envie o original assinado; a validade será conferida no ITI.')
-  return atomic(()=>{const fresh=job(id);check(fresh&&!fresh.verified&&!report(id)&&fresh.contract===j.contract,'Contrato alterado ou já conferido');run('INSERT INTO inspection_documents VALUES(?,?,?,?,?,?) ON CONFLICT(visit,kind) DO UPDATE SET bytes=excluded.bytes,hash=excluded.hash,uploaded=excluded.uploaded,actor=excluded.actor',id,kind,b,sha(b),Date.now(),actor);audit(id,actor,'documento enviado',kind+' '+sha(b));return send({ok:true})})
+  check(active(),'Sessão expirada.',401)
+  const prev=one('SELECT storage FROM inspection_documents WHERE visit=? AND kind=?',id,kind)
+  const storage=media.write(b)
+  try{atomic(()=>{
+   const fresh=job(id)
+   check(fresh&&!fresh.verified&&!report(id)&&fresh.contract===j.contract,'Contrato alterado ou já conferido')
+   run("INSERT INTO inspection_documents VALUES(?,?,X'',?,?,?,?) ON CONFLICT(visit,kind) DO UPDATE SET storage=excluded.storage,hash=excluded.hash,uploaded=excluded.uploaded,actor=excluded.actor",id,kind,sha(b),Date.now(),actor,storage)
+   audit(id,actor,'documento enviado',kind+' '+sha(b))
+  })}catch(e){media.drop(storage);throw e}
+  media.drop(prev?.storage)
+  return send({ok:true})
  }
  check(post,'Página não encontrada',404)
  check(owner||me?.role==='inspector','Página não encontrada',404)
@@ -202,12 +218,12 @@ export function createLaudos({db,run,one,all,check,txt,folder,read,ownerEmail,va
   const vars={codigo:id,cliente:customer.name,cpf:field('cpf','CPF do cliente',25),loja:field('loja','Loja ou vendedor',150),documento_loja:field('documento_loja','CNPJ/CPF da loja ou vendedor',30),representante:field('representante','Representante que assinará',150),cpf_representante:field('cpf_representante','CPF do representante',25),prestadora:field('prestadora','Razão social e CNPJ/CPF da INSPECAR',180),veiculo:field('veiculo','Marca, modelo, ano e versão',150),placa:v.plate,servico:v.service==='cautelar'?'Vistoria cautelar':'Vistoria mecânica completa',data:v.day,valor:field('valor','Valor e condições contratadas',500)}
   const text=t.body.replace(/\{\{(\w+)\}\}/g,(m,k)=>Object.hasOwn(vars,k)?vars[k]:m);check(!text.includes('{{'),'Campo desconhecido no modelo')
   const req=['signed','validation','vehicle','representative'],bytes=pdf('Contrato de vistoria',text.split('\n'))
-  atomic(()=>{prepare(id);run('UPDATE inspection_jobs SET contract=?,contract_version=?,required=? WHERE visit=?',sha(bytes),t.version,JSON.stringify(req),id);run('INSERT INTO inspection_documents VALUES(?,?,?,?,?,?)',id,'original',bytes,sha(bytes),Date.now(),actor);audit(id,actor,'contrato gerado',sha(bytes))});return send({ok:true})
+  atomic(()=>{prepare(id);run('UPDATE inspection_jobs SET contract=?,contract_version=?,required=? WHERE visit=?',sha(bytes),t.version,JSON.stringify(req),id);run("INSERT INTO inspection_documents VALUES(?,?,X'',?,?,?,?)",id,'original',sha(bytes),Date.now(),actor,media.write(bytes));audit(id,actor,'contrato gerado',sha(bytes))});return send({ok:true})
  }
  if(path==='/api/laudos/reset'){
   canOwner(owner);check(v.status==='Agendada'&&j?.contract&&!current,'Não é possível invalidar após início')
   const reason=txt(b.reason,500)
-  atomic(()=>{for(const d of all('SELECT * FROM inspection_documents WHERE visit=?',id))run('INSERT INTO inspection_document_archive VALUES(?,?,?,?,?,?,?)',uid(),id,d.kind,d.bytes,d.hash,Date.now(),actor);run('DELETE FROM inspection_documents WHERE visit=?',id);run('UPDATE inspection_jobs SET contract=NULL,contract_version=NULL,required=NULL,verified=NULL,verified_by=NULL WHERE visit=?',id);audit(id,actor,'contrato invalidado e arquivado',reason)});return send({})
+  atomic(()=>{for(const d of all('SELECT * FROM inspection_documents WHERE visit=?',id))run('INSERT INTO inspection_document_archive VALUES(?,?,?,?,?,?,?,?)',uid(),id,d.kind,d.bytes,d.hash,Date.now(),actor,d.storage);run('DELETE FROM inspection_documents WHERE visit=?',id);run('UPDATE inspection_jobs SET contract=NULL,contract_version=NULL,required=NULL,verified=NULL,verified_by=NULL WHERE visit=?',id);audit(id,actor,'contrato invalidado e arquivado',reason)});return send({})
  }
  if(path==='/api/laudos/verify'){
   canOwner(owner);check(v.status==='Agendada'&&j?.contract&&!current&&!j.verified,'Contrato não disponível para conferência')
