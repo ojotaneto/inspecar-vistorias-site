@@ -54,3 +54,20 @@ export function protectedBackup(folder,keyPath,destination){
  const crypto=encryption(key,'sqlite'),p=join(folder,'db.enc')
  const data=readFileSync(p);crypto.decrypt(data);privateFile(destination,data)
 }
+
+// PostgreSQL uses only the encrypted file store. No SQLite database is opened here.
+export function mediaVault(folder,{secure}){
+ const keyPath=secure?join(process.env.CREDENTIALS_DIRECTORY,'inspecar-db-key'):join(folder,'.test-key')
+ if(!secure&&!existsSync(keyPath))privateFile(keyPath,randomBytes(32))
+ const key=readFileSync(keyPath)
+ if(key.length!==32)throw Error('Chave de anexos inválida.')
+ const file=id=>{
+  if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Arquivo inválido.')
+  return join(folder,id)
+ }
+ return {
+  keyPath,
+  fileWrite(id,bytes){const p=file(id);if(existsSync(p))throw Error('Arquivo existente');privateFile(p,encryption(key,'file:'+id).encrypt(bytes))},
+  fileRead(id){return encryption(key,'file:'+id).decrypt(readFileSync(file(id)))}
+ }
+}

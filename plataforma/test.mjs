@@ -1,3 +1,4 @@
+import {testDB} from './prepare-test.mjs'
 import {spawn} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -8,6 +9,7 @@ const dir=mkdtempSync(join(tmpdir(),'inspecar-')),pass=randomUUID(),base='http:/
 const owner='owner@gmail.com',client='123-test.apps.googleusercontent.com'
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048})
 const jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'test'}
+await testDB(dir)
 const child=spawn(process.execPath,['--import','./deploy/mock-google.mjs','server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3838',ADMIN_GOOGLE_EMAIL:owner,GOOGLE_CLIENT_ID:client,TEST_PUBLIC_KEY:JSON.stringify(jwk),MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']})
 const session=()=>{let cookie='';return async(path,data,status=200,headers={})=>{
  const r=await fetch(base+path,{redirect:'manual',method:data?'POST':'GET',body:data?(Buffer.isBuffer(data)?data:JSON.stringify(data)):undefined,headers:{Cookie:cookie,Origin:base,...headers}})

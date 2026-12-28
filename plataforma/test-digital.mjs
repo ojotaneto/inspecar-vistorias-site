@@ -1,3 +1,4 @@
+import {testDB} from './prepare-test.mjs'
 import {renderReport} from './relatorio.mjs'
 import {deflateSync} from 'node:zlib'
 import ink from './public/tinta.js'
@@ -6,6 +7,7 @@ import {mkdtempSync,rmSync,readFileSync,readdirSync,writeFileSync} from 'node:fs
 import {tmpdir} from 'node:os';import {join} from 'node:path';import assert from 'node:assert/strict';import {generateKeyPairSync,sign} from 'node:crypto'
 const dir=mkdtempSync(join(tmpdir(),'inspecar-contracts-')),base='http://127.0.0.1:3839',owner='owner@gmail.com',client='123-test.apps.googleusercontent.com'
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048}),jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'test'}
+await testDB(dir)
 let child
 async function start(){child=spawn(process.execPath,['--import','./deploy/mock-google.mjs','server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3839',ADMIN_GOOGLE_EMAIL:owner,GOOGLE_CLIENT_ID:client,TEST_PUBLIC_KEY:JSON.stringify(jwk),MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']});await new Promise((ok,no)=>{const timer=setTimeout(()=>no(Error('startup')),6000);child.stdout.on('data',b=>{if(String(b).includes(base)){clearTimeout(timer);ok()}})})}
 function session(){let cookies={};return async(path,data,status=200,headers={})=>{const r=await fetch(base+path,{redirect:'manual',method:data===undefined||data===null?'GET':'POST',body:data===undefined||data===null?undefined:Buffer.isBuffer(data)?data:JSON.stringify(data),headers:{Cookie:Object.entries(cookies).map(([k,v])=>k+'='+v).join('; '),Origin:base,...headers}});for(const set of r.headers.getSetCookie()){const [k,v]=set.split(';')[0].split('=');cookies[k]=v}let t=Buffer.from(await r.arrayBuffer());assert.equal(r.status,status,path+' '+t.toString().slice(0,200));return r.headers.get('content-type')?.includes('json')?JSON.parse(t):t}}
@@ -222,7 +224,7 @@ try{
  const fullHeaders={...jpeg,'x-inspecar-image':'original'}
  await a(attach,Buffer.from('invalid'),400,fullHeaders)
  const itemPhoto={...await a(attach,photoBytes,200,fullHeaders),item:0,description:'Vista da longarina.'}
- const shown={...await a(attach,photoBytes,200,jpeg),view:0,mark:0,description:'Marca no capô.'}
+ const shown={...await a(attach,photoBytes,200,fullHeaders),view:0,mark:0,description:'Marca no capô.'}
  const photos=[itemPhoto,shown]
  for(const bad of [[shown,shown],[{...itemPhoto,item:900}],[{...shown,view:1}],[{...shown,description:'a'.repeat(501)}]]){
   await a('/api/laudos/save',{...reportInput,maps:[vista],photos:bad},bad[0]===shown?409:400)
@@ -265,6 +267,12 @@ try{
  assert(readFileSync(join(dir,'teste',itemPhoto.file)).subarray(0,16).toString().startsWith('INSPECAR-VAULT-1'))
  await a(attach,photoBytes,409,jpeg)
  const privateUrl=photoUrl+'&file='+itemPhoto.file
+ const pg=(await import('pg')).default,pgTest=new pg.Client()
+ await pgTest.connect()
+ const stats=(await pgTest.query('SELECT count(DISTINCT storage) n,count(*) total FROM photo_masters WHERE preview IN ($1,$2)',[itemPhoto.file,shown.file])).rows[0]
+ assert.equal(Number(stats.n),1);assert.equal(Number(stats.total),2)
+ assert.equal((await pgTest.query("SELECT count(*) n FROM digital_docs WHERE meta NOT LIKE 'pg1:%' OR body NOT LIKE 'pg1:%'")).rows[0].n,0)
+ await pgTest.end()
  const fullUrl=privateUrl+'&original=1'
  await buyer(fullUrl,null,404);await inspector(fullUrl,null,404);await guest(fullUrl,null,401)
  assert((await a(fullUrl)).subarray(0,2).equals(Buffer.from([255,216])))

@@ -1,3 +1,5 @@
 .env
 dados/
 *.sqlite*
+
+node_modules/

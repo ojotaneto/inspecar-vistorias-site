@@ -55,12 +55,6 @@ async function processPDF(mode,inputs,check){
 }
 
 export function reportScanner({db,one,all,run,check,folder,vault,atomic}){
- db.exec(`CREATE TABLE IF NOT EXISTS scanner_files(
-  file TEXT PRIMARY KEY,visit TEXT NOT NULL REFERENCES structured_reports(visit),actor TEXT NOT NULL,
-  created INTEGER NOT NULL,name TEXT NOT NULL,pages INTEGER NOT NULL,bytes INTEGER NOT NULL,
-  revision INTEGER,position INTEGER);
-  CREATE INDEX IF NOT EXISTS scanner_visit ON scanner_files(visit,position);
-  CREATE TABLE IF NOT EXISTS scanner_notes(visit TEXT PRIMARY KEY REFERENCES structured_reports(visit),note TEXT NOT NULL);`)
  const remove=file=>{try{unlinkSync(join(folder,file))}catch(e){if(e.code!=='ENOENT')console.warn('Verifique a limpeza dos anexos do scanner.')}}
  const sweep=()=>{
   const expired=all('SELECT file FROM scanner_files WHERE revision IS NOT NULL AND created<?',Date.now()-86400000)
@@ -131,7 +125,7 @@ export function reportScanner({db,one,all,run,check,folder,vault,atomic}){
      check(one('SELECT 1 FROM scanner_files WHERE file=? AND visit=?',x.file,id),'O anexo expirou. Envie novamente.',409)
      run('UPDATE scanner_files SET revision=NULL,position=? WHERE file=?',i,x.file)
     })
-    if(info.note)run('INSERT OR REPLACE INTO scanner_notes VALUES(?,?)',id,info.note)
+    if(info.note)run('INSERT INTO scanner_notes VALUES(?,?) ON CONFLICT (visit) DO UPDATE SET note=EXCLUDED.note',id,info.note)
     else if(hasNote)run('DELETE FROM scanner_notes WHERE visit=?',id)
    },
    clean(){obsolete.forEach(x=>remove(x.file))}

@@ -1,41 +1,46 @@
-# Dados da INSPECAR · revisão de 27/12/2026
+# Dados da INSPECAR • versão 11
 
-## Alcance e resultado
+## Migração em produção
 
-Revisão do código de persistência e dos fluxos de cadastro, login, acesso administrativo, fotos, laudos, documentos e pagamentos vinculados. Validação local com dados fictícios, API, navegador e simulação do instalador. Não houve acesso à instância de produção, aos dados de clientes reais nem às chaves da VPS. Esta revisão não certifica a segurança da infraestrutura ou a conformidade legal.
+Reserve uma janela sem atendimentos. Antes da troca, faça um snapshot da VPS se disponível. Guarde uma cópia segura das chaves fora do servidor. Execute o instalador privado com bash na VPS de origem. Não use scripts das versões anteriores depois da troca.
 
-## Proteção dos dados
+O instalador valida o host, a versão dos arquivos, a chave, o espaço livre e a saúde do serviço. Instala dependências de sistema se necessário e prepara um cluster dedicado. Durante a parada, copia a origem para /opt/inspecar-web/backups/pg11-* e trabalha em outra cópia. A limpeza exige correspondência de perfil, nome, data e e-mail dos testes. Ausências são aceitas. Vínculos operacionais impedem a exclusão. O histórico e o faturamento restantes são comparados antes da importação.
 
-- O cofre de `vault.mjs` utiliza SQLite em memória. Grava o banco e os anexos privados com AES-256-GCM e substituição atômica por arquivo. A chave da VPS é entregue pelo mecanismo de credenciais do systemd. O instalador verifica permissões e tamanho da chave sem imprimir o conteúdo.
-- O acesso administrativo exige sessão do proprietário vinculada ao Google. Contatos avulsos ficam em uma tabela separada das contas de login. Informar um e-mail nunca concede acesso ou vincula a conta Google por coincidência de endereço. Os dados da vistoria refletem o cadastro no momento da seleção.
-- As rotas de busca e inclusão do cadastro exigem autorização no servidor. A busca usa parâmetros SQL e não devolve CPF. A listagem de contatos avulsos para uma nova vistoria não devolve e-mail. Os dados da vistoria interna ficam restritos ao proprietário. A primeira página administrativa não traz a lista inteira de clientes.
-- O administrador pode publicar fotos da loja. Essas fotos devem ser tratadas como conteúdo público. Fotos de laudos e arquivos de documentos passam por verificações distintas de acesso. A versão ampliada exige a mesma autorização da prévia.
-- Antes de instalar, manter uma cópia protegida e separada da chave do banco. Perder essa chave impede restaurar os arquivos. O backup automático contém o banco cifrado anterior e os anexos privados em arquivos UUID. A chave, o ambiente e o conteúdo comercial externo não fazem parte desse backup. Uma cópia no mesmo disco não protege contra a perda da VPS. A cópia anterior contém os registros de teste até sua remoção conforme a política de retenção.
-- A criptografia em repouso não protege contra comprometimento do processo autenticado ou de uma conta administrativa. Verificar no servidor as permissões de diretórios, atualizações do sistema, recuperação de backups em ambiente separado, acesso ao painel e proteção da conta Google. Não enviar chaves, dados, cookies ou arquivos de configuração em conversas.
+A importação das 41 tabelas ocorre em transação em um banco novo. Confere contagens e valores, verifica anexos referenciados, aplica estatísticas e só libera o site após o teste de saúde e o backup inicial. Se o instalador detectar erro durante a troca, tenta reativar o serviço anterior. Queda de energia ou encerramento abrupto podem exigir recuperação manual. O banco antigo permanece congelado, inclusive com dados de teste no backup. Uma reversão manual depois de novas gravações perderia essas alterações.
 
-## Arquivos e resolução
+## Conferência após a instalação
 
-`anexos.mjs` move os BLOBs antigos de anúncios e documentos para o cofre e compara os bytes após a leitura. Guarda a referência em storage. A instalação faz essa migração numa cópia e usa VACUUM após mover os binários. O volume liberado no SQLite continua ocupado pelos anexos externos. As fotos de laudos já eram externas na versão anterior.
+    systemctl is-active inspecar-web inspecar-postgres11 inspecar-backup11.timer
+    curl -fsS -H 'Host: vistoriasinspecar.com.br' http://127.0.0.1:3491/healthz
+    systemctl list-timers inspecar-backup11.timer
+    journalctl -u inspecar-backup11.service -n 30 --no-pager
 
-No Linux o processamento requer Python 3 com Pillow, JPEG e WebP em /usr/bin/python3. O instalador usa o pacote python3-pil da distribuição caso necessário. No Windows de desenvolvimento, usar Python com Pillow. O processo de imagem tem limites de tempo e memória no Linux. Só o fluxo de novas fotos de vistoria cria a versão integral e a derivada para o PDF. A galeria abre a cópia integral, sujeita às mesmas regras de acesso. Formatos que o navegador precisa converter dependem dos decodificadores do aparelho.
+Espere ready verdadeiro, storage postgresql e schema 11. Entre novamente pelo Google. Confira o registro avulso preservado, o recebimento, os clientes e a abertura dos documentos. O backup inicial é executado pelo instalador. Os logs do timer aparecem após a primeira execução agendada.
 
-- Entrada de até 32 MiB, 50 milhões de pixels e 16 mil pixels por lado. A versão integral convertida precisa caber em 32 MiB. São aceitas até 150 fotos por laudo e 1,5 GiB de versões integrais por vistoria, incluindo rascunhos.
-- A versão integral preserva as dimensões, respeitando a orientação. Em JPEG a imagem é mantida sem nova quantização, com retirada de metadados comuns. PNG pode usar WebP sem perdas. WebP sem rotação mantém os blocos comprimidos. A versão integral processada não é uma cópia forense byte a byte do arquivo de entrada.
-- O PDF usa a prévia JPEG com lado maior de até 1440 px. Fotos previamente reduzidas não recuperam detalhes perdidos. Cópias adicionais e o backup consomem disco. Monitorar espaço e definir retenção antes de ampliar o volume de fotos.
+## Acesso e armazenamento
 
-## Escala e limites
+O cluster em /var/lib/inspecar-pg11/data escuta somente no socket /run/inspecar-pg11, porta lógica 55431, com autenticação peer. O serviço inspecar-web usa um papel sem privilégios de criação, com escrita nas tabelas de negócio. Gatilhos registram operações administrativas, data, tabela e ator em admin_log. O papel do site não pode alterar esse histórico. A auditoria não registra o conteúdo completo dos cadastros.
 
-Foram adicionados índices de chaves de consulta, pagamentos, contatos, visitas, convites e contratos. A página Clientes busca 30 linhas por vez e calcula totais para a página selecionada. A visão geral agrega os indicadores no servidor e consulta os oito pedidos mais recentes. Pesquisa parcial ainda pode exigir varredura. Outras páginas legadas ainda usam a resposta completa de /admin/data.
+A aplicação cifra com AES-256-GCM os campos listados em pg-fields.mjs, entre eles CPF avulso, ficha de cliente da vistoria interna, termos digitais, evidências e respostas dos laudos. Nome, e-mail, telefone, placas e parte dos dados operacionais são consultáveis em claro. Não há criptografia integral do volume por este instalador. Restrinja o acesso ao host e às chaves. Um administrador do host ou um processo do site comprometido pode ter acesso aos dados. A revisão local não certifica a infraestrutura de produção.
 
-O limite de 128 MiB sobre o banco serializado pertence à implementação do cofre. Cada persistência ainda regrava o banco, com custo proporcional ao tamanho. Não executar várias instâncias gravadoras sobre o mesmo diretório. Priorizar a migração para PostgreSQL antes de precisar de múltiplos processos ou quando o crescimento de metadados e a latência de escrita começarem a comprometer a operação. A versão atual não instala PostgreSQL. Uma migração exigirá reescrever as transações síncronas, rever consultas SQLite e testar concorrência, isolamento, criptografia e restauração. Manter as imagens fora do banco relacional.
+Os contatos avulsos exigem nome e telefone. CPF e e-mail são opcionais. Esses contatos não dão acesso pelo Google. O servidor restringe o cadastro ao administrador. A pesquisa é paginada e parametrizada.
 
-## Testes
+Anexos ficam em /var/lib/inspecar-web/pg11/real. Os privados usam o cofre criptografado. Imagens publicadas nos anúncios são públicas. A nova foto de laudo mantém a resolução enviada, com tratamento de metadados e reaproveitamento de imagens idênticas na mesma vistoria. O PDF usa prévias otimizadas. O tamanho economizado varia. Não é possível recuperar detalhes descartados por versões anteriores.
 
-Executar `npm test` em plataforma com Node.js 24 compatível com serialização do SQLite, Python e Pillow. Os fluxos usam autenticação simulada e bases temporárias. Incluem testes de cadastros sem CPF e e-mail, rejeição de dados inválidos, autorização, persistência, documentos, fotos, pagamentos, contratos e geração de PDF.
+## Backup local e recuperação
 
-Em simulação com uma foto de 4 MiB dentro do banco antigo, o banco cifrado passou de 4.587.565 para 499.757 bytes. A imagem migrada foi lida e comparada com a entrada. A simulação também verificou a restauração após falha, a preservação de registros não selecionados e o bloqueio de uma segunda execução. Em outra medição local com 40 mil contatos fictícios, a mediana de 30 leituras da primeira página foi de cerca de 8 ms, sem rede nem escrita. São medições de ensaio, não previsões de desempenho na VPS.
+O timer dispara às 03h10 de Recife. O pgBackRest arquiva WAL e mantém dois ciclos de backup completo, com completo aos domingos e diferenciais nos demais dias. O Restic conserva até 21 pontos diários e quatro semanais para a mídia. Banco e arquivos são copiados em sequência. As cópias diárias com o site em uso podem exigir reconciliação dos anexos. Monitore espaço livre, execução do timer e arquivamento de WAL.
 
-## Referências
+- Banco em /var/backups/inspecar-pg11. A configuração com a senha está em /etc/inspecar-pg11/backrest.conf.
+- Mídias em /var/backups/inspecar-media11. A chave do repositório está em /etc/inspecar-pg11/restic.key.
+- A chave da aplicação está em /etc/inspecar-web/inspecar-db-key. Proteja também site.env, app.env, a versão do código e arquivos comerciais externos. As cópias automáticas não abrangem toda a VPS.
 
-- [SQLite e concorrência de gravações](https://www.sqlite.org/whentouse.html)
-- [OWASP e separação de chaves e dados](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
+Não envie segredos pelo chat nem os publique no Git. Sem outra cópia fora da VPS, perder a máquina pode inutilizar todos os backups.
+
+Para ensaiar restauração, use uma máquina isolada com a mesma versão principal do PostgreSQL. Trabalhe com cópias dos repositórios. Consulte pgBackRest info e restic snapshots. Restaure o conjunto escolhido com pgBackRest restore em diretório vazio, com o arquivo de configuração correspondente. Limite a recuperação ao ponto desejado do WAL. Use restic restore com o snapshot de arquivos correspondente e um destino vazio. Reponha a chave da aplicação com permissões restritas e execute verify-postgres.mjs apontando ao diretório de mídia restaurado e ao banco isolado, como proprietário do banco. Confira contagens, recebimentos, leitura de fotos e PDFs antes de qualquer troca. Nunca restaure por cima do banco em uso.
+
+## Escala e validação
+
+O servidor deixou de abrir o banco inteiro em memória e de regravar a base em cada operação. A importação ainda precisa ler o antigo cofre em memória uma vez. O PostgreSQL possui índices, chaves estrangeiras e transações. Leituras paginadas usam pool de até quatro conexões. O fluxo legado de vistorias usa uma conexão por worker e ainda bloqueia a thread principal ao aguardar consultas. Sessões ficam no processo. Antes de distribuir o serviço entre instâncias, externalize sessões, coordene tarefas e armazenamento e meça latência e concorrência com carga representativa.
+
+Validação local com dados fictícios e PostgreSQL 17. Foram exercitados testes de aplicação, migração, permissões, backup, restauração e falha de instalação. O ensaio de troca simulou systemd e usuários do sistema e usou transporte local TCP. Não houve acesso ao ambiente real da VPS.

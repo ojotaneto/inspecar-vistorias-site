@@ -91,15 +91,7 @@ function signaturePdf(title,text,roles,code){
  return Buffer.from(out)
 }
 export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,one,all,run,check,txt,read,vault,prices,ownerEmail}){
- db.exec(`
- CREATE TABLE IF NOT EXISTS contracts_v3(id TEXT PRIMARY KEY,target TEXT NOT NULL,kind TEXT NOT NULL,buyer TEXT NOT NULL REFERENCES users(id),seller_email TEXT,seller_user TEXT REFERENCES users(id),version INTEGER NOT NULL,created INTEGER NOT NULL,quote TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,verified INTEGER,verified_by TEXT,proof TEXT);
- CREATE UNIQUE INDEX IF NOT EXISTS active_contract_v3 ON contracts_v3(target,kind) WHERE active=1;
- CREATE TABLE IF NOT EXISTS contract_files_v3(id TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),stage TEXT NOT NULL,storage TEXT NOT NULL UNIQUE,sha TEXT NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(contract,stage));
- CREATE TABLE IF NOT EXISTS contract_invites_v3(hash TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),role TEXT NOT NULL,email TEXT NOT NULL,until INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
- CREATE TABLE IF NOT EXISTS seller_dispatch(contract TEXT PRIMARY KEY REFERENCES contracts_v3(id),raw TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS contract_events_v3(id TEXT PRIMARY KEY,contract TEXT NOT NULL REFERENCES contracts_v3(id),actor TEXT NOT NULL,event TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);
- `)
- const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}}
+ const atomic=fn=>{db.exec('BEGIN ISOLATION LEVEL SERIALIZABLE');try{const result=fn();db.exec('COMMIT');return result}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}}
  const record=id=>one('SELECT * FROM contracts_v3 WHERE id=? AND active=1',id)
  const by=(target,kind)=>one('SELECT * FROM contracts_v3 WHERE target=? AND kind=? AND active=1',target,kind)
  const event=(id,actor,what,detail='')=>run('INSERT INTO contract_events_v3 VALUES(?,?,?,?,?,?)',uid(),id,actor,what,detail,now())
@@ -139,7 +131,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   const raw=token()
   run("UPDATE contract_invites_v3 SET revoked=1 WHERE contract=? AND role='seller'",s.id)
   run("INSERT INTO contract_invites_v3(hash,contract,role,email,until) VALUES(?,?,'seller','',?)",sha(raw),s.id,now()+LIMIT)
-  run('INSERT OR REPLACE INTO seller_dispatch VALUES(?,?)',s.id,raw)
+  run('INSERT INTO seller_dispatch VALUES(?,?) ON CONFLICT (contract) DO UPDATE SET raw=EXCLUDED.raw',s.id,db.encrypt('seller_dispatch.raw',raw))
   event(s.id,actor,'Autorização preparada para envio pela INSPECAR')
   return {...d,url:'/assinar#vendedor='+raw}
  }
@@ -235,7 +227,7 @@ export function createContracts({charge,mp,catalog,live,plate,limit,prepare,db,o
   const create=(k,vars,q)=>{
    check(!by(target,k),'Contrato já gerado para este registro')
    const id=uid(),version=1,body=approvedTemplate(k,{...vars,'número do contrato':id,'código':id},q)
-   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,?,?,?)',id,target,k,person.id,null,version,now(),JSON.stringify(q))
+   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,?,?,?)',id,target,k,person.id,null,version,now(),db.encrypt('contracts_v3.quote',JSON.stringify(q)))
    storeFile(id,'original',signaturePdf(labels[k],body,k==='vendedor'?['seller']:['buyer','company'],id),me.id)
    event(id,me.id,'gerado','Modelo aprovado · 23/12/2026')
    return id

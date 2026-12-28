@@ -8,7 +8,8 @@ import {identity} from './google.mjs'
 import {createLaudos} from './laudos.mjs'
 import http from 'node:http'
 import {spawn} from 'node:child_process'
-import {openVault} from './vault.mjs'
+import {mediaVault} from './vault.mjs'
+import {postgres,actorScope} from './postgres.mjs'
 import {createContracts} from './contratos.mjs'
 import {randomUUID as uid,randomBytes,createHash} from 'node:crypto'
 import {mkdirSync,readFileSync,existsSync,createReadStream,statSync,unlinkSync,renameSync} from 'node:fs'
@@ -25,33 +26,18 @@ function checkPort(port){if(!Number.isInteger(port)||port<1024||port>65535)throw
 if(live&&(!env.WOOVI_APP_ID||!env.INSPEC_API_TOKEN))throw Error('Configure as duas chaves antes de ativar o modo real.')
 const folder=(env.DATA_DIR||'./dados')+'/'+(live||catalog?'real':'teste')
 mkdirSync(folder,{recursive:true,mode:0o700})
-const vault=openVault(folder,{secure})
-const db=vault
+const vault=mediaVault(folder,{secure})
+const db=postgres(vault.keyPath)
 const media=attachments({db,vault,folder})
 const run=(sql,...args)=>db.prepare(sql).run(...args),one=(s,...a)=>db.prepare(s).get(...a),all=(s,...a)=>db.prepare(s).all(...a)
-db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,email TEXT UNIQUE,hash TEXT,role TEXT,created INTEGER);
-CREATE TABLE IF NOT EXISTS listings(id TEXT PRIMARY KEY,name TEXT,year INTEGER,km INTEGER,price INTEGER,category TEXT,city TEXT,description TEXT,status TEXT,checked INTEGER,updated INTEGER);
-CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,listing TEXT REFERENCES listings(id),mime TEXT,bytes BLOB);
-CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY,title TEXT,price INTEGER,kind TEXT,published INTEGER DEFAULT 1);
-CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,title TEXT,type TEXT,parent TEXT,owner TEXT,mime TEXT,created INTEGER);
-CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),kind TEXT,label TEXT,value INTEGER,plate TEXT,status TEXT,created INTEGER,paid INTEGER,pix TEXT,result TEXT,ref TEXT);
-CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),wish TEXT,budget INTEGER,step TEXT,next TEXT,created INTEGER);
-CREATE TABLE IF NOT EXISTS cars(id TEXT PRIMARY KEY,caseId TEXT REFERENCES cases(id),name TEXT,price INTEGER,link TEXT,status TEXT,notes TEXT);
-CREATE TABLE IF NOT EXISTS visits(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),plate TEXT,service TEXT,day TEXT,notes TEXT,status TEXT,caseId TEXT,report TEXT);
-CREATE TABLE IF NOT EXISTS receipts(order_id TEXT PRIMARY KEY REFERENCES orders(id),ref TEXT NOT NULL,kind TEXT NOT NULL,method TEXT NOT NULL,actor TEXT NOT NULL REFERENCES users(id),confirmed INTEGER NOT NULL,UNIQUE(ref,kind));
-CREATE INDEX IF NOT EXISTS orders_user ON orders(user,status);`)
-db.exec('CREATE TABLE IF NOT EXISTS store_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))')
-run('INSERT OR IGNORE INTO store_settings VALUES(1,0)')
+run('INSERT INTO store_settings VALUES(1,0) ON CONFLICT DO NOTHING')
 const storeEnabled=()=>one('SELECT enabled FROM store_settings WHERE id=1')?.enabled===1
-db.exec('CREATE TABLE IF NOT EXISTS internal_visits(visit TEXT PRIMARY KEY REFERENCES visits(id), vehicle TEXT NOT NULL, customer TEXT NOT NULL)')
 const privateVisit=id=>one('SELECT * FROM internal_visits WHERE visit=?',id)
 const defaults=[
  ['express','Vistoria Express',16990,'base'],
  ['cautelar','Vistoria cautelar',34990,'base'],['busca','CarHunter',148990,'base'],['completa','Vistoria mecânica',88900,'base'],['sinal','Sinal de reserva',8000,'base'],['placa','Consulta de placa',3990,'service'],['curso','Como avaliar um carro',4990,'course'],['guia','Carros e seus problemas crônicos',0,'ebook'],['app','App INSPEC',1990,'app']]
-for(const row of defaults)run('INSERT OR IGNORE INTO items(id,title,price,kind) VALUES(?,?,?,?)',...row)
+for(const row of defaults)run('INSERT INTO items(id,title,price,kind) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',...row)
 // Aplicar uma única vez, sem recalcular pedidos ou contratos já emitidos.
-db.exec('CREATE TABLE IF NOT EXISTS precos_escolha5(id TEXT PRIMARY KEY, anterior INTEGER, novo INTEGER)')
 for(const [id,novo] of [['express',16990],['guia',0]]){
  const saved=one('SELECT * FROM precos_escolha5 WHERE id=?',id)
  if(existsSync('./.reverter-escolha5')){
@@ -60,15 +46,14 @@ for(const [id,novo] of [['express',16990],['guia',0]]){
    run('DELETE FROM precos_escolha5 WHERE id=?',id)
   }
  }else if(!saved){
-  run('INSERT INTO precos_escolha5 SELECT id,price,? FROM items WHERE id=?',novo,id)
+  run('INSERT INTO precos_escolha5 SELECT id,price,?::bigint FROM items WHERE id=?',novo,id)
   run('UPDATE items SET price=? WHERE id=?',novo,id)
  }
 }
 const salt=()=>randomBytes(24).toString('hex'),digest=s=>createHash('sha256').update(s).digest('hex')
 const googleId=env.GOOGLE_CLIENT_ID||'',ownerEmail=(env.ADMIN_GOOGLE_EMAIL||'').toLowerCase()
 const challenges=new Map()
-db.exec('CREATE TABLE IF NOT EXISTS google_accounts(sub TEXT PRIMARY KEY,user TEXT UNIQUE NOT NULL REFERENCES users(id))')
-run("INSERT OR IGNORE INTO users VALUES(?,?,?,NULL,'admin',?)",uid(),'Neto','admin@inspecar.local',Date.now())
+run("INSERT INTO users VALUES(?,?,?,NULL,'admin',?) ON CONFLICT DO NOTHING",uid(),'Neto','admin@inspecar.local',Date.now())
 const sessions=new Map(),limits=new Map()
 const check=(ok,msg='Dados inválidos',code=400)=>{if(!ok)throw Object.assign(Error(msg),{codeHTTP:code})}
 const txt=(v,n=200)=>{check(typeof v==='string'&&v.trim()&&v.length<=n);return v.trim()}
@@ -79,7 +64,6 @@ function bodyError(){check(false,'Requisição inválida')}
 async function read(q,max=65536){let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>max)bodyError();chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString()||'{}')}catch{bodyError()}}
 function limit(k,n,t){let a=(limits.get(k)||[]).filter(i=>i>Date.now()-t);check(a.length<n,'Aguarde antes de tentar novamente.',429);limits.set(k,[...a,Date.now()])}
 const mp=mercado(env,base,live)
-db.exec("CREATE TABLE IF NOT EXISTS card_orders(id TEXT PRIMARY KEY REFERENCES orders(id),total INTEGER NOT NULL,url TEXT,payment TEXT UNIQUE)")
 const contracts=createContracts({charge,mp,catalog,live,plate,limit,prepare:id=>laudos.prepare(id),db,run,one,all,check,txt,read,prices,ownerEmail,vault})
 const laudos=createLaudos({db,run,one,all,check,txt,folder,read:(q,maps=false)=>read(q,(maps?8:1)*1024*1024),ownerEmail,vault,contracts})
 const item=id=>one('SELECT * FROM items WHERE id=?',id)
@@ -108,7 +92,7 @@ function recordReceipt(ctx,b,user,ref,kind,label,value,plate='',agreement=null){
  check(review&&typeof b.token==='string'&&digest(b.token)===review.hash,'Abra a confirmação novamente para registrar o recebimento.',409)
  delete session.receiptReview
  check(review.until>at&&review.fingerprint===fingerprint,'Confirmação expirada ou dados alterados. Confira o recebimento novamente.',409)
- db.exec('BEGIN IMMEDIATE')
+ db.exec('BEGIN ISOLATION LEVEL SERIALIZABLE')
  try{
   const previous=all("SELECT * FROM orders WHERE ref=? AND kind=? AND (paid IS NOT NULL OR status!='expirada')",ref,kind)
   check(!previous.some(o=>o.paid)&&!one('SELECT 1 FROM receipts WHERE ref=? AND kind=?',ref,kind),'Este pagamento já foi contabilizado. Atualize a página.',409)
@@ -152,8 +136,8 @@ function internalVisit(ctx,b){
  const user=ctx.actor.id,day=new Date(at).toLocaleDateString('sv-SE',{timeZone:'America/Recife'})
  const label='Avulsa · '+item(service).title
  const insert=()=>{
-  run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada','',NULL)",id,user,number,service,day,notes)
-  run('INSERT INTO internal_visits VALUES(?,?,?)',id,vehicle,JSON.stringify(customer))
+  run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada','',NULL)",id,user,number,service,day,db.encrypt('visits.notes',notes))
+  run('INSERT INTO internal_visits VALUES(?,?,?)',id,vehicle,db.encrypt('internal_visits.customer',JSON.stringify(customer)))
   if(b.contact)run('INSERT INTO manual_visits VALUES(?,?)',id,b.contact)
   laudos.prepare(id)
   if(status==='pending')run("INSERT INTO orders VALUES(?,?,?,?,?,?,'pendente',?,NULL,NULL,NULL,?)",uid(),user,'avulsa',label,amount,number,at,id)
@@ -166,7 +150,7 @@ function internalVisit(ctx,b){
   return b.preview?result:{id}
  }
  check(!b.confirmed&&!b.preview,'Situação do pagamento alterada.',409)
- db.exec('BEGIN IMMEDIATE')
+ db.exec('BEGIN ISOLATION LEVEL SERIALIZABLE')
  try{insert();db.exec('COMMIT')}catch(err){db.exec('ROLLBACK');throw err}
  return {id}
 }
@@ -224,7 +208,6 @@ function summarize(raw){
  }}
  walk(raw);return out
 }
-db.exec('CREATE TABLE IF NOT EXISTS included_queries(visit TEXT PRIMARY KEY REFERENCES visits(id),id TEXT UNIQUE,status TEXT,result TEXT)')
 run("UPDATE included_queries SET status='revisão' WHERE status='consultando'")
 async function includedQuery(id){
  const v=one("SELECT * FROM visits WHERE id=? AND service='completa'",id)
@@ -239,7 +222,7 @@ async function includedQuery(id){
  try{
   const result=live?summarize(await upstreamQuery({plate:v.plate,token:env.INSPEC_API_TOKEN,key,timeout:120000,endpoint:3233})):{Ambiente:'Consulta de teste sem custo'}
   check(Object.keys(result).length>0)
-  run("UPDATE included_queries SET status='concluída',result=? WHERE visit=?",JSON.stringify(result),id)
+  run("UPDATE included_queries SET status='concluída',result=? WHERE visit=?",db.encrypt('included_queries.result',JSON.stringify(result)),id)
  }catch{run("UPDATE included_queries SET status='revisão' WHERE visit=?",id)}
  return one('SELECT status,result FROM included_queries WHERE visit=?',id)
 }
@@ -266,7 +249,7 @@ async function settle(id,simulate=false){
  const result=live?summarize(await upstreamQuery({plate:o.plate,token:env.INSPEC_API_TOKEN,key:id,timeout:120000,endpoint:3233})):
  {'Ambiente':'Exemplo fictício • sem consulta externa','Marca e modelo':'Veículo de demonstração','Ano modelo':'2023','Cor':'Prata','Restrições':'Dados indisponíveis na simulação'}
  check(Object.keys(result).length>0)
- run("UPDATE orders SET result=?,status='concluída' WHERE id=?",JSON.stringify(result),id)
+ run("UPDATE orders SET result=?,status='concluída' WHERE id=?",db.encrypt('orders.result',JSON.stringify(result)),id)
  }catch{run("UPDATE orders SET status='revisão' WHERE id=?",id)}
  }
  return getOrder(id)
@@ -343,7 +326,7 @@ const server=http.createServer(async(q,r)=>{
   // Never log a token, query string, contact, cookie or request body.
   r.once('close',()=>console.info('INSPECAR_LINK',path,r.writableFinished?r.statusCode:'interrompido',Date.now()-at+'ms'))
  }
- if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1,storage:'encrypted'})
+ if(path==='/healthz')return send({service:'inspecar',ready:one('SELECT 1 AS ok').ok===1,storage:'postgresql',schema:11})
  if(path==='/assinar')r.setHeader('Referrer-Policy','no-referrer')
  if(secure&&existsSync(folder+'/.maintenance'))check(!post&&['/api/start','/admin','/contratos-admin','/assinar','/api/contracts/mine','/api/laudos/data','/api/listings'].includes(path),'Atualização em andamento. Tente novamente em instantes.',503)
  const cookie=name=>(q.headers.cookie||'').split(/;\s*/).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''
@@ -365,6 +348,7 @@ const server=http.createServer(async(q,r)=>{
   r.setHeader('Content-Type','text/html; charset=utf-8')
   return r.end(readFileSync('./public/404.html'))
  }
+ actorScope.enterWith({id:me?.id})
  const inspector=Boolean(me?.role==='client'&&session.googleSub&&session.email===me.email&&googleId&&laudos.isStaff(me.email)&&one('SELECT 1 FROM google_accounts WHERE sub=? AND user=?',session.googleSub,me.id))
  if(inspector)me.role='inspector'
  const reportPanel=path==='/envio-vendedor.js'||path==='/laudos'||path==='/laudos.js'||path==='/laudos.css'
@@ -427,7 +411,7 @@ const server=http.createServer(async(q,r)=>{
     }
    }
    // Retain existing IDs and historical records; only verified Google identity can create the binding.
-   db.exec('BEGIN IMMEDIATE')
+   db.exec('BEGIN ISOLATION LEVEL SERIALIZABLE')
    try{
     if(row.newAccount)run("INSERT INTO users VALUES(?,?,?,NULL,?,?)",row.id,user.name,user.email,row.role,Date.now())
     run('INSERT INTO google_accounts VALUES(?,?)',user.sub,row.id)
@@ -449,7 +433,7 @@ const server=http.createServer(async(q,r)=>{
  }
  return r.end(data)
  }
- const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY rowid DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado','Vendido')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY rowid DESC',x.id).map(p=>p.id)}))
+ const listCars=privateView=>all("SELECT *, (SELECT id FROM photos WHERE listing=listings.id ORDER BY seq DESC LIMIT 1) cover FROM listings "+(privateView?'':"WHERE checked=1 AND status IN ('Disponível','Reservado','Vendido')")+" ORDER BY updated DESC").map(x=>({...x,photos:all('SELECT id FROM photos WHERE listing=? ORDER BY seq DESC',x.id).map(p=>p.id)}))
  if(path.startsWith('/foto/')&&!post){
  check(owner||storeEnabled(),'Foto indisponível',404)
  const pic=one("SELECT mime,storage FROM photos JOIN listings ON photos.listing=listings.id WHERE photos.id=? AND (?=1 OR (checked=1 AND status IN ('Disponível','Reservado','Vendido')))",path.slice(6),Number(owner))
@@ -478,7 +462,7 @@ const server=http.createServer(async(q,r)=>{
  check(one('SELECT id FROM listings WHERE id=?',id),'Anúncio removido.',404)
  check(one('SELECT count(*) n FROM photos WHERE listing=?',id).n<12,'Limite de 12 fotos')
  const photo=uid(),storage=media.write(main)
- try{run("INSERT INTO photos(id,listing,mime,bytes,storage) VALUES(?,?,?,X'',?)",photo,id,mime,storage)}
+ try{run("INSERT INTO photos(id,listing,mime,bytes,storage) VALUES(?,?,?,''::bytea,?)",photo,id,mime,storage)}
  catch(e){media.drop(storage);throw e}
  return send({id:photo})
  }
@@ -494,14 +478,14 @@ const server=http.createServer(async(q,r)=>{
   const visits=all("SELECT id,user,plate,day,service,caseId,status FROM visits WHERE status='Agendada' ORDER BY day DESC")
   const orders=all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC LIMIT 8')
   const clients=all(`SELECT id,name FROM users WHERE role='client' AND id IN (
-   SELECT user FROM visits WHERE status='Agendada' UNION SELECT user FROM (SELECT user FROM orders ORDER BY created DESC LIMIT 8))`)
-  const internal=all(`SELECT visit,json_extract(customer,'$.name') name FROM internal_visits WHERE visit IN (
-   SELECT id FROM visits WHERE status='Agendada' UNION SELECT ref FROM (SELECT ref FROM orders ORDER BY created DESC LIMIT 8))`)
+   SELECT user FROM visits WHERE status='Agendada' UNION SELECT user FROM (SELECT user FROM orders ORDER BY created DESC LIMIT 8) recent)`)
+  const internal=all(`SELECT visit,customer FROM internal_visits WHERE visit IN (
+   SELECT id FROM visits WHERE status='Agendada' UNION SELECT ref FROM (SELECT ref FROM orders ORDER BY created DESC LIMIT 8) recent)`).map(x=>({visit:x.visit,name:JSON.parse(x.customer).name}))
   const digital=all("SELECT i.id FROM intake i JOIN visits v ON v.id=i.id WHERE v.status='Agendada' AND i.done=1").map(r=>r.id)
   return send({live,catalog,stats,orders,visits,internal,clients,digital,items:all('SELECT id,title FROM items')})
  }
  if(path==='/admin/data'&&url.searchParams.get('view')==='clients')return send({live,catalog,orders:[],visits:[],sellers:all("SELECT name,email,created FROM users WHERE role='seller' ORDER BY created DESC")})
- if(path==='/admin/data')return send({manualCount:one('SELECT count(*) n FROM manual_clients').n,internal:all("SELECT visit,json_extract(customer,'$.name') name FROM internal_visits"),pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY rowid DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
+ if(path==='/admin/data')return send({manualCount:one('SELECT count(*) n FROM manual_clients').n,internal:all("SELECT visit,customer FROM internal_visits").map(x=>({visit:x.visit,name:JSON.parse(x.customer).name})),pendingVisits:all("SELECT id,offer FROM intake WHERE done=0 AND expires>? ORDER BY expires DESC",Date.now()).map(x=>{const o=JSON.parse(x.offer);return {id:x.id,day:o.day,kind:o.kind}}).filter(x=>x.kind!=='busca'),digital:contracts.targets(),live,catalog,storeEnabled:storeEnabled(),listings:owner?listCars(true):[],clients:all("SELECT id,name,email,created FROM users WHERE role='client' ORDER BY created DESC"),sellers:all("SELECT id,name,email,created FROM users WHERE role='seller' ORDER BY created DESC"),orders:all('SELECT o.id,o.user,o.kind,o.label,o.plate,o.value,o.paid,o.status,o.created,o.ref,r.method FROM orders o LEFT JOIN receipts r ON r.order_id=o.id ORDER BY o.created DESC'),items:all('SELECT * FROM items'),visits:all('SELECT * FROM visits ORDER BY day DESC'),cases:all('SELECT * FROM cases ORDER BY created DESC'),cars:all('SELECT * FROM cars'),files:all('SELECT * FROM files ORDER BY created')})
  if(path==='/api/me'){
  if(me.role==='seller')return send({orders:[],visits:[],files:[],available:[],cases:[],contracts:contracts.mine(me)})
  const orders=all('SELECT o.*,c.url AS cardUrl,c.total AS cardTotal,r.method FROM orders o LEFT JOIN card_orders c ON c.id=o.id LEFT JOIN receipts r ON r.order_id=o.id WHERE o.user=? ORDER BY o.created DESC',me.id).map(o=>outside(o.kind)?{...o,pix:null,cardUrl:null,cardTotal:null}:o)
@@ -513,7 +497,7 @@ const server=http.createServer(async(q,r)=>{
  if(path==='/admin/clientes' || path==='/admin/cliente-avulso'){
   check(owner&&sessions.get(sid)===session&&session.until>Date.now(),'Entre novamente no painel.',403)
   check(b&&typeof b==='object'&&!Array.isArray(b),'Cadastro inválido.')
-  return send(path==='/admin/clientes'?contacts.page(b):contacts.add(b))
+  return send(path==='/admin/clientes'?await contacts.page(b):contacts.add(b))
  }
  const internal=['/admin/avulsa','/admin/avulsa/receive'].includes(path)
  const receiving=internal||path==='/admin/receipt'||path==='/admin/bill'||path==='/admin/receipt/cancel'
@@ -542,7 +526,7 @@ const server=http.createServer(async(q,r)=>{
  check(['pause','resume','sold','delete'].includes(b.action),'Ação inválida')
  if(b.action==='delete'){
  const oldPhotos=all('SELECT storage FROM photos WHERE listing=?',id)
- db.exec('BEGIN IMMEDIATE')
+ db.exec('BEGIN ISOLATION LEVEL SERIALIZABLE')
  try{run('DELETE FROM photos WHERE listing=?',id);run('DELETE FROM listings WHERE id=?',id);db.exec('COMMIT')}
  catch(e){db.exec('ROLLBACK');throw e}
  for(const p of oldPhotos)media.drop(p.storage)
@@ -595,7 +579,7 @@ const server=http.createServer(async(q,r)=>{
  const value=b.price===null&&!['base','placa'].includes(kind)&&id!=='placa'?null:money(b.price)
  const p={...prices(),[id]:value}
  check(p.sinal>0&&p.placa>0&&p.busca>0&&p.express>8000&&Math.min(p.completa,p.cautelar)>p.sinal+p.placa,'Confira preços, sinal e consulta')
- run('INSERT OR REPLACE INTO items VALUES(?,?,?,?,?)',id,kind==='base'||id==='placa'?i.title:txt(b.title,90),value,kind,kind==='base'||id==='placa'||b.published?1:0)
+ run('INSERT INTO items VALUES(?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,price=EXCLUDED.price,kind=EXCLUDED.kind,published=EXCLUDED.published',id,kind==='base'||id==='placa'?i.title:txt(b.title,90),value,kind,kind==='base'||id==='placa'||b.published?1:0)
  return send({id})
  }
  if(path==='/admin/case'){
@@ -625,7 +609,7 @@ const server=http.createServer(async(q,r)=>{
  check(!v||!contracts.visitState(v).exists||v.day===b.day,'Data bloqueada após emissão de contrato')
  check(!v||(v.status!=='Liberada'&&v.user===user&&v.plate===plate(b.plate)&&v.service===b.service&&v.caseId===(b.caseId||'')),'Dados fixos da vistoria não podem mudar')
  check(['cautelar','completa'].includes(b.service)&&(!b.caseId||b.service==='completa'))
- run('INSERT INTO visits VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET status=excluded.status,day=excluded.day,notes=excluded.notes',id,user,plate(b.plate),b.service,b.day,String(b.notes||'').slice(0,1200),b.status,b.caseId||'')
+ run('INSERT INTO visits VALUES(?,?,?,?,?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET status=excluded.status,day=excluded.day,notes=excluded.notes',id,user,plate(b.plate),b.service,b.day,db.encrypt('visits.notes',String(b.notes||'').slice(0,1200)),b.status,b.caseId||'')
  if(b.status==='Agendada')laudos.prepare(id)
  return send({id})
  }
@@ -679,10 +663,8 @@ const server=http.createServer(async(q,r)=>{
  check(false,'Rota inexistente',404)
  }catch(e){if(!e.codeHTTP&&!live&&!secure)console.error(e);if(!r.headersSent){r.writeHead(e.codeHTTP||500,{'Content-Type':'application/json'});r.end(JSON.stringify({error:e.codeHTTP?e.message:'Operação não concluída. Verifique os dados.'}))}else r.destroy()}
 })
-db.exec('CREATE TABLE IF NOT EXISTS agreements(visit TEXT PRIMARY KEY,credit TEXT UNIQUE,price INTEGER,deposit INTEGER,travel INTEGER,proof TEXT,at INTEGER)')
 const contacts=directory({db,run,one,all,check,txt})
-media.migrate()
-vault.activate()
+
 setInterval(()=>{const now=Date.now()
  for(const [key,s] of challenges)if(s.until<=now)challenges.delete(key)
  for(const [key,s] of sessions)if(s.until<=now)sessions.delete(key)

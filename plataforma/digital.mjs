@@ -22,11 +22,6 @@ function scope(fuel){
  return 'Endoscopia da câmara de combustão incluída quando autorizada e tecnicamente segura. Se houver risco na retirada das velas, registraremos o impedimento.'
 }
 export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vault,charge,mp,catalog,plate,limit,prepare,sha,token,now,uid,atomic,record,by,event,doc,role,next,summary,amount,storeFile,approvedTemplate,signaturePdf,labels,br,LIMIT,queueSeller,closeDispatch}){
- db.exec(`
- CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,hash TEXT UNIQUE,email TEXT,expires INTEGER,offer TEXT,done INTEGER DEFAULT 0);
- CREATE TABLE IF NOT EXISTS pending_visit_links(id TEXT PRIMARY KEY REFERENCES intake(id),token TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS digital_docs(id TEXT PRIMARY KEY REFERENCES contracts_v3(id),body TEXT,meta TEXT);
- CREATE TABLE IF NOT EXISTS digital_evidence(contract TEXT REFERENCES digital_docs(id),stage TEXT,info TEXT,PRIMARY KEY(contract,stage));`)
  const get=id=>one('SELECT * FROM digital_docs WHERE id=?',id)
  const has=id=>!!id&&!!get(id)
  const target=id=>typeof id==='string'&&!!one('SELECT 1 FROM intake WHERE id=?',id)
@@ -120,7 +115,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   atomic(()=>{
    run('INSERT INTO intake(id,hash,email,expires,offer) VALUES(?,?,?,?,?)',id,sha(raw),email,now()+LIMIT,JSON.stringify(offer))
    run('DELETE FROM pending_visit_links WHERE id IN (SELECT id FROM intake WHERE expires<=?)',now())
-   if(kind!=='busca')run('INSERT INTO pending_visit_links VALUES(?,?)',id,raw)
+   if(kind!=='busca')run('INSERT INTO pending_visit_links VALUES(?,?)',id,db.encrypt('pending_visit_links.token',raw))
   })
   return {id,url:'/assinar#novo='+raw,...offer}
  }
@@ -134,8 +129,8 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   const quote={service:k,purpose:o.purpose||'',fee:o.fee,price:o.price,mechanical:o.mechanical,travel:o.travel,credit:0,creditId:null}
   function issue(kind,fields,meta,extra=''){
    const id=uid(),body=approvedTemplate(kind,{...fields,'número do contrato':id,'código':id},quote)+extra+'\n\nAssinatura eletrônica na plataforma INSPECAR. '+consent
-   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,null,now(),JSON.stringify(quote))
-   run('INSERT INTO digital_docs VALUES(?,?,?)',id,body,JSON.stringify(meta))
+   run('INSERT INTO contracts_v3(id,target,kind,buyer,seller_email,version,created,quote) VALUES(?,?,?,?,?,2,?,?)',id,t,kind,me.id,null,now(),db.encrypt('contracts_v3.quote',JSON.stringify(quote)))
+   run('INSERT INTO digital_docs VALUES(?,?,?)',id,db.encrypt('digital_docs.body',body),db.encrypt('digital_docs.meta',JSON.stringify(meta)))
    storeFile(id,'original',signaturePdf(labels[kind],body,[],id),me.id)
    event(id,me.id,'Gerado pelo link de contratação')
    return id
@@ -168,7 +163,7 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
     check(o.price>8000+quote.credit,'Crédito incompatível com o preço do serviço.')
     check(cr||!one("SELECT 1 FROM orders WHERE user=? AND plate=? AND kind='placa' AND status IN ('gerando','pendente','verificar','consultando','revisão')",me.id,p),'Há uma consulta pendente. Confira o pagamento ou aguarde a expiração para evitar cobrança em duplicidade.',409)
    }
-   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada',?,NULL)",t,me.id,p,service,o.day,[vehicle,fuel,place,contact,link].filter(Boolean).join(' · '),o.caseId)
+   run("INSERT INTO visits VALUES(?,?,?,?,?,?,'Agendada',?,NULL)",t,me.id,p,service,o.day,db.encrypt('visits.notes',[vehicle,fuel,place,contact,link].filter(Boolean).join(' · ')),o.caseId)
    prepare(t)
    const id=parent?.id||issue(k,{...vars,'marca, modelo, versão e ano':vehicle,placa:p,km,'nome e contato':'WhatsApp '+contact,'endereço e data':place+' · '+day},o.purpose?{...customer,vehicle,fuel,place}:customer,info)
    if(!child)run('INSERT INTO agreements VALUES(?,?,?,?,?,?,?)',t,quote.creditId,o.price,8000,o.travel,id,now())
@@ -196,8 +191,8 @@ export function digitalFlow({db,run,one,all,check,txt,read,prices,ownerEmail,vau
   check(sha(vault.fileRead(prev.storage))===prev.sha,'Divergência na assinatura anterior',409)
   const info={contract:c.id,stage:who,name,cpf:idn,...seller,email:me.email,user:me.id,google:one('SELECT sub FROM google_accounts WHERE user=?',me.id).sub,at:new Date().toISOString(),ip:String(process.env.PUBLIC_ORIGIN?q.headers['x-real-ip']||q.socket.remoteAddress:q.socket.remoteAddress).slice(0,64),agent:String(q.headers['user-agent']||'').slice(0,500),original:b.hash,previous:prev.sha,consent}
   atomic(()=>{
-   run('INSERT INTO digital_evidence VALUES(?,?,?)',c.id,who,JSON.stringify(info))
-   const list=all('SELECT info FROM digital_evidence WHERE contract=? ORDER BY rowid',c.id).map(x=>JSON.parse(x.info))
+   run('INSERT INTO digital_evidence VALUES(?,?,?)',c.id,who,db.encrypt('digital_evidence.info',JSON.stringify(info)))
+   const list=all('SELECT info FROM digital_evidence WHERE contract=? ORDER BY seq',c.id).map(x=>JSON.parse(x.info))
    const proof=list.map(x=>[({company:'INSPECAR',seller:'Vendedor',buyer:'Cliente'})[x.stage]+' · '+x.name+' · CPF '+x.cpf,x.email+' · '+x.at,x.km?'Vendedor '+x.document+' · '+x.km+' km':'',x.plugs?'Remoção de velas para endoscopia · '+x.plugs:'','SHA-256 do registro '+sha(JSON.stringify(x))].filter(Boolean).join('\n')).join('\n\n')
    const hash=storeFile(c.id,who,signaturePdf(labels[c.kind],d.body+'\n\nAssinaturas eletrônicas\nOriginal SHA-256 '+b.hash+'\n'+proof,[],c.id),me.id)
    event(c.id,me.id,'Assinatura eletrônica '+who,hash)

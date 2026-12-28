@@ -1,3 +1,4 @@
+import {testDB} from './prepare-test.mjs'
 import {spawn} from 'node:child_process'
 import {mkdtempSync,mkdirSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -14,6 +15,7 @@ const password='password-only-test',hash='salt:'+scryptSync(password,'salt',64).
 for(const [id,email] of [['legacy-gmail','old@gmail.com'],['legacy-work','old@company.example'],['legacy-external','old@example.org']])db.prepare("INSERT INTO users VALUES(?,?,?,?,'client',?)").run(id,'Cliente antigo',email,hash,Date.now())
 db.prepare("INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run('old-order','legacy-gmail','placa','Consulta histórica',3990,'ABC1D23','Pago',Date.now(),Date.now(),'','{}','')
 db.activate()
+await testDB(dir)
 const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048})
 const jwk={...publicKey.export({format:'jwk'}),alg:'RS256',use:'sig',kid:'test'}
 const proc=spawn(process.execPath,['--import','./deploy/mock-google.mjs','server.mjs'],{env:{...process.env,PUBLIC_ORIGIN:'',PORT:'3840',ADMIN_GOOGLE_EMAIL:owner,GOOGLE_CLIENT_ID:client,TEST_PUBLIC_KEY:JSON.stringify(jwk),MODE:'test',DATA_DIR:dir},stdio:['ignore','pipe','inherit']})

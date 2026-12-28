@@ -1,5 +1,5 @@
 import {processPhoto} from './imagem.mjs'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {join} from 'node:path'
 import {unlinkSync} from 'node:fs'
 
@@ -41,20 +41,15 @@ function jpeg(source,check){
 }
 
 export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
- db.exec(`CREATE TABLE IF NOT EXISTS report_photos(
-  file TEXT PRIMARY KEY,visit TEXT NOT NULL REFERENCES structured_reports(visit),actor TEXT NOT NULL,
-  created INTEGER NOT NULL,w INTEGER NOT NULL,h INTEGER NOT NULL,bytes INTEGER NOT NULL,
-  draft_revision INTEGER,position INTEGER,target TEXT);
-  CREATE TABLE IF NOT EXISTS photo_masters(
-    preview TEXT PRIMARY KEY REFERENCES report_photos(file) ON DELETE CASCADE,
-    storage TEXT UNIQUE NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS report_photos_visit ON report_photos(visit,position);`)
  const remove=file=>{try{unlinkSync(join(folder,file))}catch(e){if(e.code!=='ENOENT')console.warn('Verifique o armazenamento das fotos do laudo')}}
+ function dropMaster(key){
+  if(key&&!one('SELECT 1 FROM photo_masters WHERE storage=? LIMIT 1',key))remove(key)
+ }
  function sweep(){
   const expired=all('SELECT file,storage FROM report_photos LEFT JOIN photo_masters ON preview=file WHERE draft_revision IS NOT NULL AND created<?',Date.now()-86400000)
   if(!expired.length)return
   atomic(()=>{for(const x of expired)run('DELETE FROM report_photos WHERE file=?',x.file)})
-  expired.forEach(x=>{remove(x.file);if(x.storage)remove(x.storage)})
+  expired.forEach(x=>{remove(x.file);dropMaster(x.storage)})
  }
  const cleanup=setInterval(sweep,3600000);cleanup.unref()
  const list=id=>all('SELECT file,target FROM report_photos WHERE visit=? AND position IS NOT NULL ORDER BY position',id)
@@ -73,19 +68,22 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
   const {w,h,data}=jpeg(full?.preview||Buffer.concat(chunks),check)
   const used=one('SELECT count(*) AS n,coalesce(sum(bytes),0) AS size FROM report_photos WHERE visit=?',id)
   check(used.n<maxCount*2&&used.size+data.length<=maxTotal*2,'Limite temporário de envio atingido. Salve o rascunho.')
-  const file=randomUUID(),master=full?randomUUID():null
+  // A master may be shared only by previews belonging to the same inspection.
+  const fingerprint=full?createHash('sha256').update(full.main).digest('hex'):null
+  const existing=full&&one('SELECT storage FROM photo_masters JOIN report_photos ON preview=file WHERE visit=? AND fingerprint=? LIMIT 1',id,fingerprint)
+  const file=randomUUID(),master=full?(existing?.storage||randomUUID()):null
   if(full){
    const stored=one('SELECT sum(size) total FROM photo_masters JOIN report_photos ON preview=file WHERE visit=?',id)
    check((stored.total||0)+full.main.length<=1536*MiB,'Limite de 1,5 GB de fotos por vistoria atingido.')
   }
   vault.fileWrite(file,data)
   try{
-   if(master)vault.fileWrite(master,full.main)
+   if(master&&!existing)vault.fileWrite(master,full.main)
    atomic(()=>{
     run('INSERT INTO report_photos VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',file,id,actor,Date.now(),w,h,data.length,revision)
-    if(master)run('INSERT INTO photo_masters VALUES(?,?,?,?)',file,master,full.mime,full.main.length)
+    if(master)run('INSERT INTO photo_masters VALUES(?,?,?,?,?)',file,master,full.mime,full.main.length,fingerprint)
    })
-  }catch(e){remove(file);if(master)remove(master);throw e}
+  }catch(e){remove(file);if(master&&!existing)remove(master);throw e}
   return {file}
  }
  function download(id,file,r,actor,original){
@@ -132,7 +130,7 @@ export function reportPhotos({db,one,all,run,check,folder,vault,atomic}){
     for(const row of obsolete)run('DELETE FROM report_photos WHERE file=? AND visit=?',row.file,id)
     rows.forEach((row,index)=>run('UPDATE report_photos SET draft_revision=NULL,position=?,target=? WHERE file=? AND visit=?',index,JSON.stringify(row.target),row.file,id))
    },
-   clean(){obsolete.forEach(x=>{remove(x.file);if(x.storage)remove(x.storage)})}
+   clean(){obsolete.forEach(x=>{remove(x.file);dropMaster(x.storage)})}
   }
  }
  return {upload,download,list,prepare}

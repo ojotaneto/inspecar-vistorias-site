@@ -6,7 +6,6 @@ import {join} from 'node:path'
 
 // Persist large binary drafts outside the in-memory database, using the existing encrypted vault.
 export function reportMaps({db,run,one,folder,vault,check}){
- db.exec('CREATE TABLE IF NOT EXISTS report_maps(visit TEXT PRIMARY KEY REFERENCES structured_reports(visit),file TEXT NOT NULL)')
  const lookup=id=>one('SELECT file FROM report_maps WHERE visit=?',id)?.file
  function load(id){
   const file=lookup(id)
@@ -17,7 +16,7 @@ export function reportMaps({db,run,one,folder,vault,check}){
   if(next)vault.fileWrite(next,Buffer.from(JSON.stringify(views)))
   try{atomic(()=>{
    update()
-   if(next)run('INSERT OR REPLACE INTO report_maps VALUES(?,?)',id,next)
+   if(next)run('INSERT INTO report_maps VALUES(?,?) ON CONFLICT (visit) DO UPDATE SET file=EXCLUDED.file',id,next)
    else if(prev)run('DELETE FROM report_maps WHERE visit=?',id)
   })}catch(error){
    if(next&&lookup(id)!==next)try{unlinkSync(join(folder,next))}catch{}
